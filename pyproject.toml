@@ -1,0 +1,32 @@
+[project]
+name = "stripe-label"
+version = "0.1.0"
+description = "Semi-automatic laser-stripe centerline annotation tool (auto init + fine manual correction)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "stripe-label contributors" }]
+keywords = ["laser stripe", "centerline", "annotation", "labeling", "structured light"]
+dependencies = [
+    "numpy>=1.24",
+    "opencv-python-headless>=4.8",
+    "scipy>=1.10",
+    "PySide6-Essentials>=6.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "pyinstaller>=6"]
+
+[project.scripts]
+stripe-label = "stripe_label.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stripe_label"]
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true

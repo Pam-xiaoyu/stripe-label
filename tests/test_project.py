@@ -1,0 +1,119 @@
+"""公共样例标注 fixture：研究仓库（lsc）与本仓库各持一份相同文件，
+两边的测试都解析它——格式走样时至少一边会红。"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from stripe_label.core import io as lio
+from stripe_label.core.io import decode_rle, parse_annotation
+from stripe_label.core.project import (
+    Project,
+    label_path_for,
+    load_project,
+    meta_path_for,
+    reference_path_for,
+    save_project,
+    scan_images,
+)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+W_SAMPLE = 32
+
+
+def test_sample_fixture_parses() -> None:
+    y, col_ok = parse_annotation(FIXTURES / "sample_label_v2.txt", width=W_SAMPLE)
+    assert col_ok.sum() == 22                       # 5..26 共 22 列
+    assert not col_ok[10:14].any()                  # 10..13 无效
+    assert y[5] == pytest.approx(40.25)
+    assert y[26] == pytest.approx(45.25)
+    assert np.isnan(y[10])
+    assert np.isfinite(y[col_ok]).all()
+
+
+def test_sample_meta_roundtrip(tmp_path: Path) -> None:
+    m = lio.load_meta(FIXTURES / "sample_label_v2.txt",
+                      meta_file=FIXTURES / "sample_label_meta.json")
+    assert m is not None and m["reviewed"] is True
+    assert m["pinned"] == [7, 20]
+    assert m["annotator"] == "sample"
+    src = decode_rle(m["src"], W_SAMPLE)
+    assert src[6] == 1 and src[11] == 0 and src[15] == 2
+
+
+def _make_tree(tmp_path: Path) -> Path:
+    """images/a/b/c.jpg、images/top.jpg，外加一个非图像文件。"""
+    (tmp_path / "images" / "a" / "b").mkdir(parents=True)
+    (tmp_path / "images" / "a" / "b" / "c.jpg").write_bytes(b"\xff\xd8")
+    (tmp_path / "images" / "top.png").write_bytes(b"\x89PNG")
+    (tmp_path / "images" / "notes.txt").write_text("skip me", encoding="utf-8")
+    return tmp_path
+
+
+def test_project_scan_and_mapping(tmp_path: Path) -> None:
+    root = _make_tree(tmp_path)
+    pf = root / "proj.stripelabel.json"
+    pf.write_text(json_project(root), encoding="utf-8")
+    proj = load_project(pf)
+    imgs = scan_images(proj)
+    names = [p.name for p in imgs]
+    assert names == ["c.jpg", "top.png"]            # 相对路径排序，非图像跳过
+
+    c = imgs[0]
+    assert label_path_for(proj, c) == root / "labels" / "a" / "b" / "c.txt"
+    assert meta_path_for(proj, c) == root / "labels" / "_meta" / "a" / "b" / "c.json"
+    assert reference_path_for(proj, c) is None
+    # 严格同名：改后缀不改词干
+    assert label_path_for(proj, c).stem == c.stem
+
+
+def json_project(root: Path) -> str:
+    import json
+
+    return json.dumps({
+        "version": 1,
+        "images_dir": "images",
+        "labels_dir": "labels",
+        "meta_dir": None,
+        "reference_dir": "ref",
+        "settings": {"definition": "midline", "annotator": "小李"},
+        "include": [],
+    }, ensure_ascii=False)
+
+
+def test_project_include_and_reference(tmp_path: Path) -> None:
+    root = _make_tree(tmp_path)
+    proj = Project(
+        images_dir=root / "images", labels_dir=root / "labels",
+        reference_dir=root / "ref", include=["a/*"], base_dir=root,
+    )
+    imgs = scan_images(proj)
+    assert [p.name for p in imgs] == ["c.jpg"]      # include 过滤
+    (root / "ref" / "a" / "b").mkdir(parents=True)
+    (root / "ref" / "a" / "b" / "c.txt").write_text("x\n0 0 0 0\n", encoding="utf-8")
+    assert reference_path_for(proj, imgs[0]) == root / "ref" / "a" / "b" / "c.txt"
+
+
+def test_project_roundtrip_relative_paths(tmp_path: Path) -> None:
+    root = _make_tree(tmp_path)
+    proj = Project(images_dir=root / "images", labels_dir=root / "labels",
+                   meta_dir=root / "custom_meta", base_dir=root)
+    pf = save_project(proj, root / "sub" / "p.json")
+    # 相对 root 存：images_dir 存成 ../images
+    text = pf.read_text(encoding="utf-8")
+    assert "../images" in text
+    proj2 = load_project(pf)
+    assert proj2.images_dir == root / "images"
+    assert proj2.labels_dir == root / "labels"
+    assert proj2.meta_dir_resolved() == root / "custom_meta"
+    assert proj2.settings == {}
+
+
+def test_project_missing_images_dir(tmp_path: Path) -> None:
+    import json as _json
+
+    pf = tmp_path / "p.json"
+    pf.write_text(_json.dumps({"version": 1}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_project(pf)
