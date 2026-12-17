@@ -56,11 +56,18 @@ def column_candidates(
     prominence: float = PROMINENCE,
     distance: int = PEAK_DISTANCE,
     max_cand: int = MAX_CAND,
+    prof_col: np.ndarray | None = None,
 ) -> list[tuple[int, BandFit]]:
-    """一列的亮带候选 ``[(峰行, BandFit)]``，按行排序。"""
+    """一列的亮带候选 ``[(峰行, BandFit)]``，按行排序。
+
+    ``prof_col`` 直接给这一列的平滑剖面（省掉整幅平滑的切片索引）。
+    """
     H = g.shape[0]
-    prof = prof_smooth[:, x] if prof_smooth is not None else gaussian_filter1d(
-        g[:, x].astype(np.float64), 0.7)
+    if prof_col is not None:
+        prof = prof_col
+    else:
+        prof = prof_smooth[:, x] if prof_smooth is not None else gaussian_filter1d(
+            g[:, x].astype(np.float64), 0.7)
     pk, props = find_peaks(prof, prominence=prominence, distance=distance)
     if pk.size == 0:
         return []
@@ -101,19 +108,34 @@ def track(
     defn: str = "midline",
     seeds: list[tuple[int, float]] | None = None,
     prominence: float = PROMINENCE,
+    col_range: tuple[int, int] | None = None,
 ) -> TrackResult:
     """对 ``[x1, x2]`` 的列跑动态规划，返回整条线。``seeds`` 是 [(列, 行)]。
 
     ``prominence`` 调低可以找回淡条纹（auto_label 在有效列太少时的宽松重试）。
+    ``col_range=(lo, hi)`` 时只对 ``[lo, hi]`` 的列做剖面平滑与候选检测
+    （整幅 sigma=0.7 平滑很贵；扩展到全宽时缺的只是一小段）。
     """
     H, W = g.shape
     x1 = max(0, int(x1))
     x2 = min(W - 1, int(x2))
     cols = list(range(x1, x2 + 1))
-    prof_all = gaussian_filter1d(g.astype(np.float64), 0.7, axis=0)
+    if col_range is None:
+        lo, hi = x1, x2
+        prof_all = gaussian_filter1d(g.astype(np.float64), 0.7, axis=0)
+    else:
+        lo = max(0, int(col_range[0]))
+        hi = min(W - 1, int(col_range[1]))
+        prof_all = gaussian_filter1d(g[:, lo:hi + 1].astype(np.float64), 0.7, axis=0)
 
-    cands = {x: column_candidates(g, g1, x, prof_smooth=prof_all, prominence=prominence)
-             for x in cols}
+    # column_candidates 期望 prof_smooth 覆盖全部列；传一个只覆盖 [lo, hi] 的切片视图
+    # 时改用 x - lo 取列——所以这里给候选检测加个偏移（直接改函数签名太侵入）。
+    def _cand(x: int):
+        if col_range is None:
+            return column_candidates(g, g1, x, prof_smooth=prof_all, prominence=prominence)
+        return column_candidates(g, g1, x, prof_smooth=None, prominence=prominence,
+                                 prof_col=prof_all[:, x - lo])
+    cands = {x: _cand(x) for x in cols}
     ys_arr: list[np.ndarray] = []
     cs_arr: list[np.ndarray] = []
     for x in cols:

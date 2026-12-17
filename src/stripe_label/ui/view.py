@@ -404,7 +404,7 @@ class StripeView(QWidget):
             dx, dy = self.img_to_widget(float(sx0), float(sy0))
             p.drawImage(QPointF(dx, dy), qimg, QRectF(float(sx0), float(sy0),
                                                        float(sx1 - sx0), float(sy1 - sy0)))
-        p.end()
+        p.restore()
 
         def wpt(x: float, y: float) -> QPointF:
             return QPointF(*self.img_to_widget(x, y))

@@ -234,8 +234,8 @@ class ImageDoc:
         self.refresh_quality()
         return True
 
-    def extend_span(self) -> bool:
-        """扩展到整条条纹：整幅重跟踪，只替换已有有效范围之外的列。"""
+    def extend_span(self, refresh: bool = True) -> bool:
+        """扩展到整条条纹：只在两侧缺口列上跟踪，不重算中间已有标注的列。"""
         cols = self.st.valid_cols()
         full_lo, full_hi = SPAN_MARGIN, self.W - 1 - SPAN_MARGIN
         if cols.size == 0:
@@ -244,24 +244,44 @@ class ImageDoc:
         if xa <= full_lo + 4 and xb >= full_hi - 4:
             self.status = "already_full"
             return False
-        tr = track(self.img_f, self.g1, full_lo, full_hi, defn=self.st.defn,
-                   seeds=[(int(cols[0]), float(self.st.y[cols[0]])),
-                          (int(cols[-1]), float(self.st.y[cols[-1]]))])
-        m = np.ones(self.W, dtype=bool)
-        m[cols[0]:cols[-1] + 1] = False
-        apply_auto_values(self.st, m, tr.y)
+        did = False
+        if xa > full_lo + 4:                       # 左侧缺口
+            tr = track(self.img_f, self.g1, full_lo, int(cols[0]) - 1, defn=self.st.defn,
+                       seeds=[(int(cols[0]), float(self.st.y[cols[0]]))],
+                       col_range=(full_lo, int(cols[0])))
+            m = np.zeros(self.W, dtype=bool)
+            m[full_lo:int(cols[0])] = True
+            apply_auto_values(self.st, m, tr.y)
+            did = True
+        if xb < full_hi - 4:                       # 右侧缺口
+            tr = track(self.img_f, self.g1, int(cols[-1]) + 1, full_hi, defn=self.st.defn,
+                       seeds=[(int(cols[-1]), float(self.st.y[cols[-1]]))],
+                       col_range=(int(cols[-1]) - 1, full_hi))
+            m = np.zeros(self.W, dtype=bool)
+            m[int(cols[-1]) + 1:full_hi + 1] = True
+            apply_auto_values(self.st, m, tr.y)
+            did = True
         self.span = (full_lo, full_hi)
         self.dirty = True
-        self.refresh_quality()
-        return True
+        if refresh:
+            self.refresh_quality()
+        return did
 
     def refresh_quality(self) -> None:
-        """沿当前线算 band/ridge 参考线和质量数组；顺带补回 auto 列缺失的 y_auto。"""
+        """沿当前线算 band/ridge 参考线和质量数组；顺带补回 auto 列缺失的 y_auto。
+
+        只对 auto 且有效的列做拟合：告警里 `nearby`/`spread` 只作用于 auto 列
+        （manual/interp 列不会被判"有更亮结构"或"定义有争议"），人工改过的列
+        不参与拟合，一张 1920 广的图省掉一半以上的拟合。
+        """
         band = np.full(self.W, np.nan)
         ridge = np.full(self.W, np.nan)
         nearby = np.zeros(self.W, dtype=bool)
         spread = np.zeros(self.W, dtype=np.float64)
-        for x in self.st.valid_cols():
+        auto = self.st.src == SRC_AUTO
+        valid = np.isfinite(self.st.y)
+        xs = np.flatnonzero(valid & auto)
+        for x in xs:
             f = fit_at(self.img_f, self.g1, int(x), float(self.st.y[x]))
             if f is None:
                 continue
@@ -275,8 +295,8 @@ class ImageDoc:
         self.alt_defs = {"band": band, "ridge": ridge}
         self.quality_nearby = nearby
         self.quality_spread = spread
-        miss = (self.st.src == SRC_AUTO) & ~np.isfinite(self.st.y_auto) & np.isfinite(self.st.y)
-        for x in np.flatnonzero(miss):
+        missing_auto = auto & valid & ~np.isfinite(self.st.y_auto)
+        for x in np.flatnonzero(missing_auto):
             f = fit_at(self.img_f, self.g1, int(x), float(self.st.y[x]))
             if f is not None and np.isfinite(f.center(self.st.defn)):
                 self.st.y_auto[x] = f.center(self.st.defn)
@@ -393,7 +413,8 @@ def open_document(
     )
     doc.status = src_mode
 
-    # 全宽决策：未复核的窄标注自动扩展；已复核的提示手动扩展
+    # 全宽决策：未复核的窄标注自动扩展；已复核的提示手动扩展。
+    # 扩展时先不算质量（refresh=False），由下面的 refresh_quality 一次算完。
     cols = st.valid_cols()
     if cols.size:
         xa, xb = span
@@ -401,7 +422,7 @@ def open_document(
             if st.reviewed:
                 doc.status = "narrow_span"
             else:
-                doc.extend_span()
+                doc.extend_span(refresh=False)
     doc.refresh_quality()
     vcols = st.valid_cols()
     if vcols.size:
