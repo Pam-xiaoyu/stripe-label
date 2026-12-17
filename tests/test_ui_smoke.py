@@ -209,7 +209,6 @@ def test_open_with_auto_extend_syncs_code(win: MainWindow, tmp_path):
     d.save(reviewed=False)
     win.switch_to(1)                     # 离开，img_0 进缓存
     win._doc_cache.clear()               # 模拟重新打开项目：缓存空
-    win._preload.clear()
     win._refresh_files()
     assert win._codes[0] == 1
     win.switch_to(0)

@@ -51,10 +51,6 @@ class MainWindow(QMainWindow):
         self._meta_cache: dict[Path, dict | None] = {}     # meta 路径 -> 已解析的 meta
         self._codes: list[int] = []                        # 每张图的状态码（0 无 / 1 已标未复核 / 2 已复核）
         self._doc_cache: "OrderedDict[int, ImageDoc]" = __import__("collections").OrderedDict()
-        self._preload: dict[int, tuple] = {}               # idx -> (thread, box, gen)
-        self._preload_queue: "OrderedDict[int, int]" = __import__("collections").OrderedDict()
-        self._preload_busy = False
-        self._preload_gen = 0
 
         self.setStyleSheet(theme.STYLESHEET)
         self._build_ui()
@@ -317,13 +313,9 @@ class MainWindow(QMainWindow):
         if self.doc is not None:
             self._put_doc(self.doc)           # 离开的文档进缓存（再回来不用重算）
         self.index = idx
-        self._preload_gen += 1                # 作废更早的后台预载
-        self._preload_queue.clear()           # 过期排队的直接丢
-        self._preload = {k: v for k, v in self._preload.items() if k == idx}
         doc = self._get_doc(idx)
         self.doc = doc
         doc.prev_y = self._prev_labels(idx)
-        self._preload_next()                   # 先把下一张排进后台（最新优先）
         self._space_warned = False
         self.view.set_doc(doc)
         self.files.set_current(idx)            # 只挪高亮，不重建文件列表
@@ -336,43 +328,19 @@ class MainWindow(QMainWindow):
     _DOC_CACHE_MAX = 6
 
     def _get_doc(self, idx: int) -> ImageDoc:
-        """取某张图的文档：当前文档 → 缓存 → 预载结果/队列 → 同步装载。"""
+        """取某张图的文档：当前文档 → 缓存 → 同步装载（不启后台线程，避免响应卡死）。"""
         if self.doc is not None and idx == self.doc.index:
             return self.doc
         cached = self._doc_cache.pop(idx, None)
         if cached is not None:
             self._doc_cache[idx] = cached          # 重新排到最近使用
             return cached
-        pre = self._preload.get(idx)
-        if pre is not None:
-            self._preload.pop(idx, None)
-            doc = self._wait_preload(pre)       # 等后台那一张算完（≤ 0.2 s 量级）
-            if doc is not None:
-                return doc
-        if idx in self._preload_queue:
-            # 还在队列里：跳过队列直接让后台算这张（最新优先），再等结果
-            self._preload_queue.clear()
-            self._preload_queue[idx] = self._preload_gen
-            self._pump_preload()
-            nxt = self._preload.get(idx)
-            if nxt is not None:
-                self._preload.pop(idx, None)
-                doc = self._wait_preload(nxt)
-                if doc is not None:
-                    return doc
         return open_document(
             self.project, self.images[idx], idx, self.images,
             prev_labels=None,
             definition=self.def_combo.currentText(),
             annotator=self.project.settings.get("annotator", ""),
         )
-
-    def _wait_preload(self, pre):
-        """等预载线程出结果（一般是瞬时的）；失败则回退同步装载。"""
-        thr, box, _gen = pre
-        if thr is not None and thr.isRunning():
-            thr.wait(30000)
-        return box.get("doc")
 
     def _put_doc(self, doc: ImageDoc) -> None:
         self._doc_cache.pop(doc.index, None)
@@ -394,55 +362,6 @@ class MainWindow(QMainWindow):
             return y
         except (ValueError, OSError):
             return None
-
-    def _preload_next(self) -> None:
-        """后台线程预载下一张（解码 + 质量检查），点下列表项时秒开。"""
-        if self.project is None or not self.images:
-            return
-        nxt = (self.index + 1) % len(self.images)
-        if nxt == self.index or nxt in self._doc_cache or nxt in self._preload:
-            return
-        self._preload_queue[nxt] = self._preload_gen
-        self._pump_preload()
-
-    def _pump_preload(self) -> None:
-        """预载在一条常驻线程上串行跑；队列按"最新优先"，过期任务直接跳过。
-
-        当前没有在跑的（`_preload_busy` 为 False）才起线程；
-        在跑时由 `done()` 回调自己续上队列。
-        """
-        if self._preload_busy or not self._preload_queue:
-            return
-        idx = next(reversed(self._preload_queue))
-        gen = self._preload_queue.pop(idx)
-        if gen != self._preload_gen or idx in self._doc_cache:
-            return
-        if idx in self._preload:               # 已有结果（done() 刚存进去）就不要再算
-            return
-        self._preload_busy = True
-        project = self.project
-        img_path = self.images[idx]
-        images = self.images
-        defn = self.def_combo.currentText()
-        annotator = project.settings.get("annotator", "")
-        box: dict = {}
-
-        def work():
-            try:
-                box["doc"] = open_document(project, img_path, idx, images, prev_labels=None,
-                                           definition=defn, annotator=annotator)
-            except Exception:                 # noqa: BLE001
-                box["doc"] = None
-
-        def done(_v):
-            self._preload_busy = False
-            if gen == self._preload_gen and box.get("doc") is not None:
-                self._preload[idx] = (None, box, gen)
-            self._threads[:] = [t for t in self._threads if t.isRunning()]
-            self._pump_preload()
-
-        thr = run_in_thread(work, on_done=done)
-        self._threads.append(thr)
 
     def _step(self, d: int) -> None:
         if not self.images:
@@ -790,10 +709,7 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
     def _shutdown_threads(self) -> None:
-        """退出前停掉后台预载/批处理线程，避免 QThread 被析构时还在跑。"""
-        self._preload_queue.clear()
-        self._preload_gen += 1
-        self._preload.clear()
+        """退出前停掉批处理线程，避免 QThread 被析构时还在跑。"""
         for th in list(self._threads):
             try:
                 if th.isRunning():
