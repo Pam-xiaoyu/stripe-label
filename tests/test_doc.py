@@ -133,3 +133,23 @@ def test_copy_prev_and_extend(tmp_path: Path) -> None:
 def test_document_default_params() -> None:
     d = ImageDoc.__dataclass_fields__
     assert d["params"].default_factory()["taper"] == 20
+
+
+def test_save_keeps_zone_and_reviewed_state(tmp_path: Path) -> None:
+    """图像目录里的原标注（reference_dir）不会被保存写坏；复核状态跟着 save(reviewed=...) 走。"""
+    proj = make_project(tmp_path)
+    imgs = imgs_of(proj)
+    ref_dir = tmp_path / "ref"
+    ref_dir.mkdir()
+    ref_txt = ref_dir / "img_0.txt"
+    ref_txt.write_text("0 0 1 0\n0 0 1 0\n", encoding="utf-8")
+    old = ref_txt.read_bytes()
+    proj.reference_dir = ref_dir
+    doc = open_document(proj, imgs[0], 0, imgs)
+    doc.save(reviewed=False)
+    assert ref_txt.read_bytes() == old
+    assert not doc.st.reviewed
+    doc.save(reviewed=True)
+    assert doc.st.reviewed
+    doc.save(reviewed=None)                    # None = 保持
+    assert doc.st.reviewed

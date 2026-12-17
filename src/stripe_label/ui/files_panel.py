@@ -34,27 +34,32 @@ def _dot_icon(hexcolor: str) -> QIcon:
 
 class FilesPanel(QWidget):
     jump_requested = Signal(int)          # 图像下标
-    status_changed = Signal()             # 过滤条件变化（窗口层重刷列表）
+    filter_changed = Signal()             # 过滤条件变化（窗口层重刷列表）
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._names: list[str] = []
         self._codes: list[int] = []
         self._current: int = -1
+        self._icons = {code: _dot_icon(hexcolor) for code, hexcolor in _STATUS_COLOR.items()}
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)
 
+        self.title = QLabel("")
+        self.title.setStyleSheet("font-weight: bold; padding: 0 2px;")
+        lay.addWidget(self.title)
+
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("files_search"))
         self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(lambda _t: self.status_changed.emit())
+        self.search.textChanged.connect(lambda _t: self.filter_changed.emit())
         lay.addWidget(self.search)
 
         self.filter = QComboBox()
         self.filter.addItems([tr("files_all"), tr("files_pending"), tr("files_done")])
-        self.filter.currentIndexChanged.connect(lambda _i: self.status_changed.emit())
+        self.filter.currentIndexChanged.connect(lambda _i: self.filter_changed.emit())
         lay.addWidget(self.filter)
 
         self.listw = QListWidget()
@@ -67,19 +72,46 @@ class FilesPanel(QWidget):
     # ---- 数据 ----
 
     def set_data(self, names: list[str], codes: list[int], current: int) -> None:
+        """全量给数据（打开项目时一次）。只重建列表，不重建图标。"""
         self._names = list(names)
         self._codes = list(codes)
         self._current = int(current)
+        self.listw.blockSignals(True)
         self.rebuild()
+        self.listw.blockSignals(False)
 
     def set_current(self, idx: int) -> None:
+        """只移动高亮（切图时用，不重建列表）。"""
         self._current = int(idx)
         for r in range(self.listw.count()):
             it = self.listw.item(r)
             if it.data(ROLE_INDEX) == self._current:
+                self.listw.blockSignals(True)
                 self.listw.setCurrentItem(it)
-                self.listw.scrollToItem(it)
+                self.listw.blockSignals(False)
+                self.listw.scrollToItem(it, QListWidget.PositionAtCenter)
                 break
+        self._update_title()
+
+    def update_code(self, idx: int, code: int) -> None:
+        """一张图的状态变了：只改那一项（不重建、不滚动）。"""
+        if not (0 <= idx < len(self._codes)) or self._codes[idx] == code:
+            return
+        self._codes[idx] = code
+        for r in range(self.listw.count()):
+            it = self.listw.item(r)
+            if int(it.data(ROLE_INDEX)) == idx:
+                stem = self._names[idx].rsplit(".", 1)[0]
+                it.setText(f"{_STATUS_MARK[code]} {stem}")
+                it.setData(ROLE_STATUS, code)
+                it.setIcon(self._icons[code])
+                it.setForeground(QColor(_STATUS_COLOR[code]))
+                break
+        self._update_title()
+
+    def _update_title(self) -> None:
+        done = sum(1 for c in self._codes if c == 2)
+        self.title.setText(tr("files_title", done=done, total=len(self._codes)))
 
     def rebuild(self) -> None:
         """按搜索词 + 状态过滤重建列表项。"""
@@ -97,12 +129,14 @@ class FilesPanel(QWidget):
             it = QListWidgetItem(f"{_STATUS_MARK[code]} {stem}")
             it.setData(ROLE_INDEX, idx)
             it.setData(ROLE_STATUS, code)
-            it.setIcon(_dot_icon(_STATUS_COLOR[code]))
+            it.setIcon(self._icons[code])
             it.setForeground(QColor(_STATUS_COLOR[code]))
             it.setToolTip(name)
             self.listw.addItem(it)
             if idx == self._current:
                 self.listw.setCurrentItem(it)
+                self.listw.scrollToItem(it, QListWidget.PositionAtCenter)
+        self._update_title()
 
     def _on_click(self, item: QListWidgetItem) -> None:
         idx = int(item.data(ROLE_INDEX))

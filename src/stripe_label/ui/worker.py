@@ -8,19 +8,27 @@ from PySide6.QtCore import QObject, QThread, Signal
 from ..core import io as lio
 from ..core.autoinit import track as _track  # noqa: F401（保留给后续扩展）
 from ..core.doc import open_document
-from ..core.project import Project, label_path_for, scan_images
+from ..core.project import Project, label_path_for, meta_path_for, scan_images
 
 
-def run_in_thread(fn, on_done=None, on_error=None) -> QThread:
-    """在 QThread 里跑 `fn`；结束/出错回到调用者提供的回调（在主线程）。"""
+def run_in_thread(fn, on_done=None, on_error=None, on_worker_signal=None,
+                  with_progress: bool = False) -> QThread:
+    """在 QThread 里跑 `fn`；结束/出错/进度都经 Qt 信号回到主线程。
+
+    ``with_progress=True`` 时 ``fn(emit)`` 拿一个 ``emit(value)`` 回调：调用它就把
+    ``value`` 发到 ``on_worker_signal(value)``（主线程执行）；不调也没关系。
+    """
+    from PySide6.QtCore import Signal
 
     class _Runner(QObject):
         done = Signal(object)
         failed = Signal(str)
+        progress = Signal(object)
 
         def run(self):
             try:
-                self.done.emit(fn())
+                result = fn(self.progress.emit) if with_progress else fn()
+                self.done.emit(result)
             except Exception as e:  # noqa: BLE001
                 self.failed.emit(f"{type(e).__name__}: {e}")
 
@@ -30,11 +38,12 @@ def run_in_thread(fn, on_done=None, on_error=None) -> QThread:
     thread._runner = runner                     # 防 GC
 
     def _cleanup():
-        thread.quit()
-        thread.wait(2000)
+        thread.quit()          # 不在这里 wait：done 信号可能回到 worker 线程自身，wait 会自锁
 
     runner.done.connect(on_done or (lambda _v: None))
     runner.done.connect(_cleanup)
+    if on_worker_signal is not None:
+        runner.progress.connect(on_worker_signal)
     if on_error is not None:
         runner.failed.connect(on_error)
     else:
@@ -69,7 +78,7 @@ def batch_auto(project: Project, progress_cb, should_stop=lambda: False) -> tupl
         if should_stop():
             break
         lp = label_path_for(project, p)
-        meta = lio.load_meta(lp, project.meta_path_for(p))
+        meta = lio.load_meta(lp, meta_file=meta_path_for(project, p)) if lp.is_file() else None
         if meta is not None and meta.get("reviewed"):
             skipped += 1
         else:

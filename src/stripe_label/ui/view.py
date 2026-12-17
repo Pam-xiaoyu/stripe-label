@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -59,6 +59,7 @@ class StripeView(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self._drag: dict = {}
         self._img_cache: dict[int, QImage] = {}
+        self._thumb_cache: QImage | None = None
         self._cursor_img: tuple[float, float] | None = None   # 光标处图像坐标
         self._zoom_inited = False
 
@@ -67,6 +68,7 @@ class StripeView(QWidget):
     def set_doc(self, doc: ImageDoc | None) -> None:
         self.doc = doc
         self._img_cache.clear()
+        self._thumb_cache = None
         self._zoom_inited = False
         if doc is not None:
             vcols = doc.st.valid_cols()
@@ -77,6 +79,8 @@ class StripeView(QWidget):
                 self.view.cy = float(np.clip(np.median(doc.st.y[vcols]), 0, H - 1))
             else:
                 self.view.cx, self.view.cy = W / 2, H / 2
+            if self.isVisible():
+                self.fit()                    # 换图后重置为"整图适配"，避免沿用上一张的缩放
         self.update()
 
     # ---- 坐标变换 ----
@@ -108,7 +112,7 @@ class StripeView(QWidget):
         """以控件坐标 (px, py) 为锚缩放 factor 倍。"""
         col, row = self.widget_to_img(px, py)
         z_old = self.zoom()
-        z_new = float(np.clip(z_old * factor, self.fit_zoom(), ZOOM_MAX))
+        z_new = float(np.clip(z_old * factor, max(self.fit_zoom(), 1e-6), ZOOM_MAX))
         if abs(z_new - z_old) < 1e-9:
             return
         self.view.cx, self.view.cy = anchored_center(
@@ -119,7 +123,18 @@ class StripeView(QWidget):
     def pan(self, dx_cols: float, dy_rows: float) -> None:
         self.view.cx += dx_cols
         self.view.cy += dy_rows
+        self._clamp_view()
         self.update()
+
+    def _clamp_view(self) -> None:
+        """视图中心不跑出图像（最多留半个视口的余量），避免"图丢了"。"""
+        if self.doc is None:
+            return
+        H, W = self.doc.img.shape
+        hw = self.width() / 2 / self.zoom()
+        hh = self.height() / 2 / self.zoom()
+        self.view.cx = float(np.clip(self.view.cx, min(0.0, W / 2), max(float(W), W - hw)))
+        self.view.cy = float(np.clip(self.view.cy, min(0.0, H / 2), max(float(H), H - hh)))
 
     def fit(self) -> None:
         self.view.zoom = max(self.fit_zoom(), 1e-6)
@@ -128,15 +143,36 @@ class StripeView(QWidget):
             self.view.cx, self.view.cy = W / 2, H / 2
         self.update()
 
+    def refresh_fit(self) -> None:
+        """首次真尺寸或窗口尺寸变化：还在"适配"档（或更小）就重算缩放，保证整图可见。"""
+        if self.doc is None or self.width() <= 0 or self.height() <= 0:
+            return
+        fit = self.fit_zoom()
+        if not self._zoom_inited or self.view.zoom < fit:
+            self.view.zoom = max(fit, 1e-6)
+            self._zoom_inited = True
+            self._clamp_view()
+            self.update()
+
+    def resizeEvent(self, e):  # noqa: N802
+        super().resizeEvent(e)
+        self._zoom_inited = False
+        self.refresh_fit()
+
+    def showEvent(self, e):  # noqa: N802
+        super().showEvent(e)
+        self.fit()
+
     def set_zoom_preset(self, z: float) -> None:
         if self._cursor_img is None:
             cx, cy = self.view.cx, self.view.cy
         else:
             cx, cy = self._cursor_img
         z_old = self.zoom()
-        z_new = float(np.clip(z, self.fit_zoom(), ZOOM_MAX))
+        z_new = float(np.clip(z, max(self.fit_zoom(), 1e-6), ZOOM_MAX))
         self.view.cx, self.view.cy = anchored_center(self.view.cx, self.view.cy, cx, cy, z_old, z_new)
         self.view.zoom = z_new
+        self._clamp_view()
         self.update()
 
     # ---- 事件 ----
@@ -268,8 +304,6 @@ class StripeView(QWidget):
             self.pan(0, -step)
         elif key == Qt.Key_Down:
             self.pan(0, step)
-        elif key == Qt.Key_0:
-            self.fit()
         else:
             e.ignore()
             return
@@ -317,6 +351,17 @@ class StripeView(QWidget):
 
     # ---- 绘制 ----
 
+    def _thumb(self) -> QImage:
+        """整图缩略图（固定 320 宽），概览面板用；按图缓存。"""
+        if self._thumb_cache is None and self.doc is not None:
+            img = self.doc.img
+            h, w = img.shape
+            th = QImage(img.data, w, h, w, QImage.Format_Grayscale8).copy()
+            tw = min(320, w)
+            self._thumb_cache = th.scaled(tw, max(1, int(round(th.height() * tw / w))),
+                                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        return self._thumb_cache
+
     def _qimage(self) -> QImage:
         mode = self.view.bright
         if mode not in self._img_cache:
@@ -345,12 +390,21 @@ class StripeView(QWidget):
             v.zoom = min(max(self.fit_zoom() * 1.5, self.fit_zoom()), ZOOM_MAX)
             self._zoom_inited = True
 
-        # 图像：把整幅按 z 绘制，Qt 会裁剪视口
-        img_tl = self.img_to_widget(0.0, 0.0)
+        # 图像：只画视口可见的源矩形（放大后省掉大量无用的缩放绘制）
+        qimg = self._qimage()
+        cx0, cy0 = self.widget_to_img(0.0, 0.0)
+        cx1, cy1 = self.widget_to_img(float(self.width()), float(self.height()))
+        sx0 = int(np.clip(np.floor(cx0), 0, W))
+        sy0 = int(np.clip(np.floor(cy0), 0, H))
+        sx1 = int(np.clip(np.ceil(cx1), 0, W))
+        sy1 = int(np.clip(np.ceil(cy1), 0, H))
         p.save()
         p.setRenderHint(QPainter.SmoothPixmapTransform, False)
-        p.drawImage(QPointF(img_tl[0], img_tl[1]), self._qimage())
-        p.restore()
+        if sx1 > sx0 and sy1 > sy0:
+            dx, dy = self.img_to_widget(float(sx0), float(sy0))
+            p.drawImage(QPointF(dx, dy), qimg, QRectF(float(sx0), float(sy0),
+                                                       float(sx1 - sx0), float(sy1 - sy0)))
+        p.end()
 
         def wpt(x: float, y: float) -> QPointF:
             return QPointF(*self.img_to_widget(x, y))

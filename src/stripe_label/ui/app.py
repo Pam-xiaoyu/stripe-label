@@ -9,8 +9,8 @@ import numpy as np
 from PySide6.QtCore import QLocale, QSettings, Qt
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QProgressDialog, QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QProgressDialog, QSizePolicy, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
@@ -27,7 +27,7 @@ from .files_panel import FilesPanel
 from .overview import OverviewPanel
 from .profile import ProfilePanel
 from .view import StripeView, ZOOM_MAX
-from .worker import batch_auto
+from .worker import run_in_thread
 
 
 class MainWindow(QMainWindow):
@@ -48,6 +48,8 @@ class MainWindow(QMainWindow):
         self.doc: ImageDoc | None = None
         self._space_warned = False
         self._threads: list[object] = []
+        self._meta_cache: dict[Path, dict | None] = {}     # meta 路径 -> 已解析的 meta
+        self._codes: list[int] = []                        # 每张图的状态码（0 无 / 1 已标未复核 / 2 已复核）
 
         self.setStyleSheet(theme.STYLESHEET)
         self._build_ui()
@@ -68,6 +70,7 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geom)
 
         if project is not None and self.images:
+            self._load_files_panel()
             self.switch_to(start_index if start_index is not None else self._first_pending())
         else:
             self._set_title(None)
@@ -88,7 +91,7 @@ class MainWindow(QMainWindow):
 
         self.files = FilesPanel()
         self.files.jump_requested.connect(self.switch_to)
-        self.files.status_changed.connect(self.files.rebuild)
+        self.files.filter_changed.connect(self._on_filter_changed)
 
         self.profile = ProfilePanel(
             get_doc=lambda: self.view.doc,
@@ -96,25 +99,33 @@ class MainWindow(QMainWindow):
             set_value=self._set_col_value,
         )
 
+        self.overview.setFixedHeight(168)        # 底部概览条：左缩略 + 右整条曲线并排
+        self.overview.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(2)
         lv.addWidget(self.view, 1)
-        lv.addWidget(self.overview)
+        lv.addWidget(self.overview, 0)
 
         right = QSplitter(Qt.Vertical)
         right.addWidget(self.files)
         right.addWidget(self.profile)
         right.setStretchFactor(0, 3)
         right.setStretchFactor(1, 2)
+        right.setSizes([520, 260])
+        right.setChildrenCollapsible(True)
 
         split = QSplitter(Qt.Horizontal)
         split.addWidget(left)
         split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 0)
-        split.setSizes([1100, 340])
+        split.setSizes([1080, 420])
+        split.setHandleWidth(3)
+        self.split = split
+        self.right_split = right
         self.setCentralWidget(split)
 
         # ---- 工具栏 ----
@@ -220,7 +231,6 @@ class MainWindow(QMainWindow):
         sc("O", self._toggle_old)
         sc("K", self._toggle_alt)
         sc("H", self._show_output_path)
-        sc("0", self.view.fit)
         sc("1", lambda: self.view.set_zoom_preset(4.0))
         sc("2", lambda: self.view.set_zoom_preset(8.0))
         sc("3", lambda: self.view.set_zoom_preset(16.0))
@@ -236,16 +246,60 @@ class MainWindow(QMainWindow):
             return True
         return False
 
-    # ---------- 导航与装载 ----------
+    # ---------- 状态缓存（切图 O(1)：不再每次重扫 415 张的标注/元数据） ----------
+
+    def _code_of(self, idx: int) -> int:
+        """单张图的状态码：0 无标注 / 1 已标未复核 / 2 已复核。"""
+        lp = label_path_for(self.project, self.images[idx])
+        if not lp.is_file():
+            return 0
+        mf = meta_path_for(self.project, self.images[idx])
+        if mf not in self._meta_cache:
+            self._meta_cache[mf] = lio.load_meta(lp, meta_file=mf)
+        meta = self._meta_cache[mf]
+        return 2 if (meta is not None and meta.get("reviewed")) else 1
+
+    def _compute_codes(self) -> list[int]:
+        self._meta_cache.clear()
+        return [self._code_of(i) for i in range(len(self.images))]
+
+    def _load_files_panel(self) -> None:
+        self._codes = self._compute_codes()
+        self.files.set_data([p.name for p in self.images], list(self._codes), self.index)
+
+    def _on_filter_changed(self) -> None:
+        self.files.rebuild()
+
+    def _sync_code(self, idx: int, reviewed: bool | None = None) -> None:
+        """保存/复核之后：只更新那一张图的状态（元数据已变，先让缓存失效）。"""
+        if not self.images or not (0 <= idx < len(self.images)):
+            return
+        lp = label_path_for(self.project, self.images[idx])
+        mf = meta_path_for(self.project, self.images[idx])
+        self._meta_cache.pop(mf, None)             # 磁盘上的 meta 刚变过
+        if not lp.is_file():
+            code = 0
+        elif reviewed is True:
+            code = 2
+        elif reviewed is False:
+            code = 1
+        else:
+            code = self._code_of(idx)              # 按磁盘上的 meta 重新判
+        if idx < len(self._codes):
+            self._codes[idx] = code
+        self.files.update_code(idx, code)
 
     def _first_pending(self, from_index: int = 0) -> int:
-        for k in range(len(self.images)):
-            i = (from_index + k) % len(self.images)
-            lp = label_path_for(self.project, self.images[i])
-            meta = lio.load_meta(lp, meta_path_for(self.project, self.images[i]))
-            if meta is None or not meta.get("reviewed"):
+        n = len(self.images)
+        if not n:
+            return 0
+        for k in range(n):
+            i = (from_index + k) % n
+            if self._code_of(i) != 2:
                 return i
         return 0
+
+    # ---------- 导航与装载 ----------
 
     def switch_to(self, idx: int) -> None:
         if not self.images:
@@ -254,7 +308,7 @@ class MainWindow(QMainWindow):
         if self.doc is not None and idx == self.doc.index:
             return
         if self.doc is not None and self.doc.dirty:
-            self.doc.save()          # 离开时自动保存（保持复核状态）
+            self._save_doc(self.doc)          # 离开时自动保存（保持复核状态）
         self.index = idx
         self.doc = open_document(
             self.project, self.images[idx], idx, self.images,
@@ -273,7 +327,8 @@ class MainWindow(QMainWindow):
                     self.doc.prev_y = None
         self._space_warned = False
         self.view.set_doc(self.doc)
-        self._refresh_files()
+        self.files.set_current(idx)            # 只挪高亮，不重建文件列表
+        self._sync_code(idx)                   # 打开时可能自动扩展了标注 → 刷新该项状态
         self._update_status()
         self._set_title(self.doc.name)
 
@@ -297,22 +352,26 @@ class MainWindow(QMainWindow):
             self.doc.status = f"alert@{x}"
             self.view.update()
             return
-        lp = self.doc.save(reviewed=True)
+        lp = self._save_doc(self.doc, reviewed=True)
         self.doc.status = "saved"
         self.lbl_path.setText(tr("status_saved", path=str(lp)))
         if save_next:
             self._step(+1)
         else:
-            self._refresh_files()
             self._update_status()
             self.view.update()
+
+    def _save_doc(self, doc: ImageDoc, reviewed: bool | None = None) -> Path:
+        """保存一张图并同步文件列表里那一项的状态（不重建列表）。"""
+        lp = doc.save(reviewed=reviewed)
+        self._sync_code(doc.index, reviewed=bool(doc.st.reviewed))
+        return lp
 
     def _save_current(self, keep_next: bool = True) -> None:
         if self._guard():
             return
-        lp = self.doc.save()
+        lp = self._save_doc(self.doc)
         self.lbl_path.setText(tr("status_saved", path=str(lp)))
-        self._refresh_files()
         self._update_status()
         self.view.update()
 
@@ -503,14 +562,19 @@ class MainWindow(QMainWindow):
         self._set_project(proj)
 
     def _set_project(self, proj: Project):
+        if self.doc is not None and self.doc.dirty:
+            self._save_doc(self.doc)
         self.project = proj
         self.settings.setValue("last_project", str(
             (proj.base_dir / "project.stripelabel.json")))
         self.images = scan_images(proj)
+        self._meta_cache.clear()
+        self._codes = []
         if not self.images:
             QMessageBox.information(self, "", tr("msg_no_images"))
             return
         self.doc = None
+        self._load_files_panel()
         self.switch_to(self._first_pending())
 
     def batch_auto_dialog(self):
@@ -520,43 +584,36 @@ class MainWindow(QMainWindow):
         dlg.setWindowModality(Qt.WindowModal)
         result: dict = {}
 
-        def progress(done, total):
-            dlg.setValue(done)
-            QApplication.processEvents()
-
-        def work():
-            result["r"] = batch_auto(self.project, progress, should_stop=dlg.wasCanceled)
-
         def finished():
             dlg.reset()
             done, skipped = result.get("r", (0, 0))
-            QMessageBox.information(self, tr("msg_auto_batch_title"),
-                                    tr("msg_auto_batch_done", done=done, skipped=skipped))
+            # 批处理写了很多文件：一次性重扫（缓存作废），不逐张重读
             self._refresh_files()
             self._update_status()
             self.view.update()
+            QMessageBox.information(self, tr("msg_auto_batch_title"),
+                                    tr("msg_auto_batch_done", done=done, skipped=skipped))
 
-        from .worker import run_in_thread
+        def failed(msg):
+            dlg.reset()
+            QMessageBox.warning(self, tr("msg_auto_batch_title"), str(msg))
 
-        self._threads.append(run_in_thread(work, on_done=lambda _v: finished()))
+        # 进度从 worker 线程信号回来（不在 worker 里碰 QWidget / processEvents）
+        self._threads.append(run_in_thread(
+            lambda progress: _batch_auto_thread(self.project, progress, lambda: dlg.wasCanceled()),
+            on_worker_signal=lambda d: dlg.setValue(int(d)),
+            on_done=lambda v: (result.__setitem__("r", v), finished()),
+            on_error=failed,
+            with_progress=True,
+        ))
 
     # ---------- 刷新 ----------
 
     def _refresh_files(self):
-        codes = []
-        done = 0
-        for p in self.images:
-            lp = label_path_for(self.project, p)
-            meta = lio.load_meta(lp, meta_path_for(self.project, p))
-            if not lp.is_file():
-                codes.append(0)
-            elif meta is not None and meta.get("reviewed"):
-                codes.append(2)
-                done += 1
-            else:
-                codes.append(1)
-        self.files.set_data([p.name for p in self.images], codes, self.index)
-        self._n_done = done
+        """全量重扫（只在打开项目 / 批处理之后用）。平常走 _sync_code。"""
+        self._codes = self._compute_codes()
+        self.files.set_data([p.name for p in self.images], list(self._codes), self.index)
+        self._n_done = sum(1 for c in self._codes if c == 2)
 
     def _update_status(self):
         if self.doc is None:
@@ -616,3 +673,30 @@ class MainWindow(QMainWindow):
             self.settings.setValue("last_project", str(
                 self.project.base_dir / "project.stripelabel.json"))
         super().closeEvent(e)
+
+
+def _batch_auto_thread(project: Project, progress, should_stop) -> tuple[int, int]:
+    """worker 线程里跑批量自动初值；进度经 Qt 信号回主线程（不在这里碰界面）。"""
+    from ..core import io as lio
+    from ..core.doc import open_document as _open
+    from ..core.project import label_path_for, meta_path_for, scan_images
+
+    images = scan_images(project)
+    done = skipped = 0
+    for i, p in enumerate(images):
+        if should_stop():
+            break
+        try:
+            lp = label_path_for(project, p)
+            meta = lio.load_meta(lp, meta_file=meta_path_for(project, p)) if lp.is_file() else None
+            if meta is not None and meta.get("reviewed"):
+                skipped += 1
+            else:
+                _open(project, p, i, images, prev_labels=None,
+                      definition=project.settings.get("definition", "midline"),
+                      annotator=project.settings.get("annotator", "")).save(reviewed=False)
+                done += 1
+        except (ValueError, OSError):
+            pass                              # 个别坏图跳过，不拖垮整批
+        progress((i + 1) * 1000 // max(1, len(images)))
+    return done, skipped
