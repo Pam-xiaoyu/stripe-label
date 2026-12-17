@@ -146,7 +146,10 @@ class FilesPanel(QWidget):
 
     def _update_title(self) -> None:
         done = sum(1 for c in self._codes if c == 2)
-        self.title.setText(tr("files_title", done=done, total=len(self._codes)))
+        text = tr("files_title", done=done, total=len(self._codes))
+        if self._codes and done == len(self._codes):
+            text += "   " + tr("files_all_reviewed")
+        self.title.setText(text)
 
     def _on_click(self, item: QListWidgetItem) -> None:
         idx = int(item.data(ROLE_INDEX))

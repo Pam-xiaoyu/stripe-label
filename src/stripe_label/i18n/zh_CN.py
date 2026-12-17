@@ -17,6 +17,7 @@ TEXTS = {
     "lbl_language": "语言",
     # 文件面板
     "files_title": "文件 {done}/{total}",
+    "files_all_reviewed": "—— 全部已复核：可以切换标注集了（提醒助手）",
     "files_all": "全部",
     "files_pending": "未复核",
     "files_done": "已复核",

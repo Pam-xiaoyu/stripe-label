@@ -17,6 +17,7 @@ TEXTS = {
     "lbl_language": "Language",
     # Files panel
     "files_title": "Files {done}/{total}",
+    "files_all_reviewed": "— all reviewed: time to switch the label set (tell the assistant)",
     "files_all": "All",
     "files_pending": "Pending",
     "files_done": "Reviewed",

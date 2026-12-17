@@ -182,6 +182,14 @@ def test_space_accept_saves_reviewed_and_advances(win: MainWindow):
     assert win.files.title.text() == tr("files_title", done=1, total=3)
 
 
+def test_files_title_reminds_to_switch_when_all_reviewed(win: MainWindow):
+    """全部复核完时，文件列表标题提示"可以切换标注集了"；没标完时不提示。"""
+    assert tr("files_all_reviewed") not in win.files.title.text()
+    for i in range(len(win._codes)):
+        win._sync_code(i, reviewed=True)
+    assert tr("files_all_reviewed") in win.files.title.text()
+
+
 def test_switch_does_not_rebuild_files_list(win: MainWindow, monkeypatch):
     calls = {"n": 0}
     orig = win.files.rebuild
