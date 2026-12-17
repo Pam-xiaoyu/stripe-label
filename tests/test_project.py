@@ -24,7 +24,7 @@ W_SAMPLE = 32
 
 def test_sample_fixture_parses() -> None:
     y, col_ok = parse_annotation(FIXTURES / "sample_label_v2.txt", width=W_SAMPLE)
-    assert col_ok.sum() == 22                       # 5..26 共 22 列
+    assert col_ok.sum() == 18                       # 5..9 与 14..26，共 18 列
     assert not col_ok[10:14].any()                  # 10..13 无效
     assert y[5] == pytest.approx(40.25)
     assert y[26] == pytest.approx(45.25)
@@ -76,7 +76,7 @@ def json_project(root: Path) -> str:
         "images_dir": "images",
         "labels_dir": "labels",
         "meta_dir": None,
-        "reference_dir": "ref",
+        "reference_dir": None,
         "settings": {"definition": "midline", "annotator": "小李"},
         "include": [],
     }, ensure_ascii=False)

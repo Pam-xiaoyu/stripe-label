@@ -160,7 +160,7 @@ def test_meta_roundtrip(tmp_path: Path) -> None:
     src[30] = SRC_MANUAL
     pinned = np.zeros(60, dtype=bool)
     pinned[[10, 30]] = True
-    lio.save_meta(p, src, pinned, "midline", reviewed=False, extra={"mode": "auto"})
+    lio.save_meta(p, None, src, pinned, "midline", reviewed=False, extra={"mode": "auto"})
     m = lio.load_meta(p)
     assert m is not None and m["def"] == "midline" and m["reviewed"] is False
     assert lio.decode_rle(m["src"], 60).tolist() == src.tolist()

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,7 +71,11 @@ def load_project(path: str | Path) -> Project:
 
     def r(key: str) -> Path | None:
         v = data.get(key)
-        return None if not v else (Path(v) if Path(v).is_absolute() else base / v)
+        if not v:
+            return None
+        p = Path(v)
+        # resolve() 归并 "../"，保证路径可比较
+        return p if p.is_absolute() else (base / p).resolve()
 
     if not data.get("images_dir"):
         raise ValueError(f"项目文件缺 images_dir：{path}")
@@ -94,10 +99,12 @@ def save_project(proj: Project, path: str | Path) -> Path:
         if p is None:
             return None
         p = Path(p)
+        rp = p.resolve()
         try:
-            return p.resolve().relative_to(base).as_posix()
+            return rp.relative_to(base).as_posix()
         except ValueError:
-            return str(p)
+            # 不在项目文件目录下（如 ../images）：用 os.path.relpath 给出 ../ 形式
+            return Path(os.path.relpath(rp, base)).as_posix()
 
     data = {
         "version": PROJECT_VERSION,
