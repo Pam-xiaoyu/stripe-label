@@ -188,6 +188,33 @@ def test_geometry_helpers():
     assert (x0, x1) == (0.0, 200.0) and (y0, y1) == (0.0, 100.0)
 
 
+def test_overview_viewport_rect_never_exceeds_thumbnail():
+    """缩略图上的"主视图可见范围"方框：主视图留黑边时可见范围比图像大，
+    方框必须裁到图像范围内，不能伸出缩略图。"""
+    from stripe_label.ui.geometry import ViewState
+    from stripe_label.ui.overview import thumb_metrics, viewport_rect
+
+    def inside(rect, w_thumb, h_thumb):
+        return (rect.left() >= 0 and rect.top() >= 0
+                and rect.right() <= w_thumb + 1e-6 and rect.bottom() <= h_thumb + 1e-6)
+
+    # 宽窗口、整图：可见范围横向超出图像 → 方框就是整个缩略图
+    rect, w_thumb = viewport_rect(ViewState(zoom=0.65, cx=960, cy=540), 1477, 702, 1920, 1080, 1477, 168)
+    assert inside(rect, w_thumb, 168)
+    assert (rect.width(), rect.height()) == pytest.approx((w_thumb, 168))
+    # 高窗口：纵向超出图像 → 同样裁住
+    rect, w_thumb = viewport_rect(ViewState(zoom=1.2, cx=960, cy=540), 800, 1500, 1920, 1080, 800, 168)
+    assert inside(rect, w_thumb, 168) and rect.height() == pytest.approx(168)
+    # 平移到角落：_clamp_view 允许中心略出界，方框仍不能出缩略图
+    rect, w_thumb = viewport_rect(ViewState(zoom=4.0, cx=-5.0, cy=2000.0), 1200, 800, 1920, 1080, 1400, 168)
+    assert inside(rect, w_thumb, 168)
+    # 放大后：方框 = 可见范围按缩略图比例
+    rect, w_thumb = viewport_rect(ViewState(zoom=6.0, cx=960, cy=540), 1200, 800, 1920, 1080, 1400, 168)
+    sx, sy = thumb_metrics(1400, 168, 1920, 1080)[1:]
+    assert rect.width() == pytest.approx(1200 / 6 * sx) and rect.height() == pytest.approx(800 / 6 * sy)
+    assert inside(rect, w_thumb, 168)
+
+
 def test_line_color_is_distinct_from_gray():
     """渲染对齐测试靠颜色把标注线和亮带分开：线色必须明显偏绿。"""
     r, g, b = _rgb(theme.LINE)

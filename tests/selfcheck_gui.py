@@ -123,7 +123,7 @@ def main() -> int:
     hb.start()
     pump(app, 200)
 
-    report = {"targets": [], "zoom_levels": []}
+    report = {"targets": [], "zoom_levels": [], "overview": []}
 
     # ---- 1. 点击文件列表切图 ----
     for idx in TARGETS:
@@ -140,37 +140,79 @@ def main() -> int:
         print(f"点击 -> {idx:4d}: 处理 {handler * 1000:6.1f} ms | 界面最长卡顿 {hb.max_stall * 1000:6.1f} ms | "
               f"已复核 {int(d.st.reviewed)} | 打开后 dirty {int(d.dirty)} | {d.status}")
 
-    # ---- 2. 缩放：滚轮放大到 6 倍再平移，确认标注线压在条纹上 ----
+    # ---- 2. 缩放：滚轮放大到 6 倍再平移，确认标注线压在条纹上；缩略图方框不超出缩略图 ----
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QWheelEvent
+    from stripe_label.ui.overview import viewport_rect
+
+    def wheel_notches(widget, pos, n: int) -> None:
+        """发 n 格真实的滚轮事件。"""
+        for _ in range(n):
+            app.sendEvent(widget, QWheelEvent(
+                QPointF(pos), QPointF(widget.mapToGlobal(pos)), QPoint(0, 120), QPoint(0, 120),
+                Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False))
+            app.processEvents()
+
+    def overview_check(tag: str) -> dict:
+        """抓缩略图，并核对"主视图可见范围"方框完全落在缩略图里。"""
+        H, W = doc.img.shape
+        rect, w_thumb = viewport_rect(v.view, v.width(), v.height(), W, H,
+                                      win.overview.width(), win.overview.height())
+        inside = rect.left() >= 0 and rect.top() >= 0 and rect.right() <= w_thumb and rect.bottom() <= win.overview.height()
+        win.overview.grab().save(str(OUT / f"overview_{tag}.png"))
+        row = {"tag": tag, "zoom": round(v.zoom(), 3), "thumb_w": w_thumb,
+               "rect": [round(c, 1) for c in (rect.left(), rect.top(), rect.right(), rect.bottom())],
+               "inside": bool(inside)}
+        report["overview"].append(row)
+        print(f"缩略图 {tag}: 缩略图宽 {w_thumb}，方框 {row['rect']}，在缩略图内 {inside}")
+        return row
+
     win.switch_to(10)                     # 一张已复核的图
     wait_idle(win)
     pump(app, 100)
     doc = win.doc
     v = win.view
     v.setFocus()
+    center = QPoint(v.width() // 2, v.height() // 2)
+    col0 = int(np.clip(np.median(doc.st.valid_cols()), 0, doc.W - 1))
+
+    # 整图状态最容易出问题：主视图的长宽比和图像不同，"可见范围"比图像还大
+    win.resize(1900, 950)                 # 宽窗口
+    pump(app, 200)
+    v.fit()
+    pump(app, 150)
+    win.grab().save(str(OUT / "fit_wide.png"))
+    assert overview_check("fit_wide")["inside"], "整图 + 宽窗口：方框超出了缩略图"
+
+    win.resize(1600, 1000)
+    pump(app, 200)
     shots = [("fit", None, 0), ("zoom2", 2.0, 0), ("zoom6", 6.0, 0), ("zoom6_pan", 6.0, 260)]
     for name, zoom, shift in shots:
         hb.reset()
         v.fit()
         if zoom is not None:
-            # 用真实的滚轮事件放大
-            center = QPoint(v.width() // 2, v.height() // 2)
-            col = int(np.clip(np.median(doc.st.valid_cols()), 0, doc.W - 1)) + shift
+            col = int(np.clip(col0 + shift, 0, doc.W - 1))
             v.jump_to(col, float(doc.st.y[col]))
-            n = int(round(np.log(zoom / v.zoom()) / np.log(1.25)))
-            for _ in range(n):
-                QTest.mouseClick(v.viewport() if hasattr(v, "viewport") else v, Qt.NoButton,
-                                 Qt.NoModifier, center, Qt.ScrollAdd, Qt.Vertical) if False else None
-                from PySide6.QtGui import QWheelEvent
-                from PySide6.QtCore import QPointF, QPoint as QPt
-                ev = QWheelEvent(QPointF(center), QPointF(v.mapToGlobal(center)), QPt(0, 120), QPt(0, 120),
-                                 Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
-                app.sendEvent(v, ev)
-                app.processEvents()
+            wheel_notches(v, center, int(round(np.log(zoom / v.zoom()) / np.log(1.25))))
         pump(app, 150)
         win.grab().save(str(OUT / f"{name}.png"))
+        row = overview_check(name)
+        assert row["inside"], f"{name}：方框超出了缩略图"
         report["zoom_levels"].append({"name": name, "zoom": round(v.zoom(), 3),
                                       "max_ui_stall_ms": round(hb.max_stall * 1000, 1)})
         print(f"缩放 {name}: {v.zoom():.2f}x，界面最长卡顿 {hb.max_stall * 1000:.1f} ms -> {name}.png")
+
+    # 在缩略图上按住拖动：主视图跟着走
+    v.set_zoom(6.0)
+    pump(app, 100)
+    cx0 = v.view.cx
+    QTest.mousePress(win.overview, Qt.LeftButton, Qt.NoModifier, QPoint(int(win.overview.width() * 0.2), 84))
+    QTest.mouseMove(win.overview, QPoint(int(win.overview.width() * 0.45), 84))
+    pump(app, 100)
+    QTest.mouseRelease(win.overview, Qt.LeftButton, Qt.NoModifier, QPoint(int(win.overview.width() * 0.45), 84))
+    pump(app, 100)
+    report["overview_drag"] = {"cx_before": round(cx0, 1), "cx_after": round(v.view.cx, 1)}
+    print(f"缩略图拖动：主视图中心列 {cx0:.0f} -> {v.view.cx:.0f}")
 
     # ---- 3. 真实键盘 / 鼠标编辑：Ctrl+单击设点 → Ctrl+Z 撤销 ----
     win.switch_to(61)

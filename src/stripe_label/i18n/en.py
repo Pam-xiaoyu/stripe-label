@@ -98,6 +98,7 @@ TEXTS = {
         "<ul>"
         "<li>Pan: arrow keys / middle-drag (when nothing is selected); Zoom: wheel (anchored at the cursor), "
         "0 = fit image, 1/2/3 = 4/8/16×; switching images returns to fit</li>"
+        "<li>Bottom-left thumbnail: the white box is what the main view shows; click or drag inside it to move the view</li>"
         "<li>Move selection: Shift+↑/↓ by 1 px, Ctrl+Shift+↑/↓ by 0.1 px, middle-drag inside; X clears the selection</li>"
         "<li>R-drag = invalid paint, Ctrl+R-drag = restore; T smooth, L line fill</li>"
         "<li>E extend to full stripe; O old labels; K alt definitions; G brightness; N next alert</li>"

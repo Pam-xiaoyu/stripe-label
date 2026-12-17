@@ -200,6 +200,32 @@ def test_batch_auto_runs_in_background(win: MainWindow, monkeypatch):
     assert win._codes == [0, 1, 1]              # 当前这张跳过，另外两张写了自动初值（未复核）
 
 
+def test_overview_click_and_drag_move_the_view(win: MainWindow):
+    """缩略图是定位用的：单击、按住拖动都把主视图移到指的位置。"""
+    from stripe_label.ui.overview import thumb_metrics
+
+    win.show()
+    QApplication.instance().processEvents()
+    v = win.view
+    v.set_zoom(4.0)                             # 放大后才有可移动的余地
+    ov = win.overview
+    doc = win.doc
+    w_thumb, sx, sy = thumb_metrics(ov.width(), ov.height(), doc.W, doc.H)
+    target = QPoint(int(w_thumb * 0.25), int(ov.height() * 0.5))
+    QTest.mousePress(ov, Qt.LeftButton, Qt.NoModifier, target)
+    QApplication.instance().processEvents()
+    assert abs(v.view.cx - target.x() / sx) < 0.6
+    far = QPoint(int(w_thumb * 0.75), target.y())
+    QTest.mouseMove(ov, far)
+    QApplication.instance().processEvents()
+    assert abs(v.view.cx - far.x() / sx) < 0.6
+    QTest.mouseRelease(ov, Qt.LeftButton, Qt.NoModifier, far)
+    # 松开后移动鼠标不再带动视图
+    QTest.mouseMove(ov, target)
+    QApplication.instance().processEvents()
+    assert abs(v.view.cx - far.x() / sx) < 0.6
+
+
 def test_close_while_loading_is_safe(tmp_path, qapp):
     settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
     w = MainWindow(project=make_project(tmp_path), settings=settings)
