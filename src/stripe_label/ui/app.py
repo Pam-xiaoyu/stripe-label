@@ -209,6 +209,7 @@ class MainWindow(DocActions, QMainWindow):
         sc("Ctrl+Z", self.do_undo)
         sc("Ctrl+Y", self.do_redo)
         sc("[", lambda: self.do_shift_sel(-1.0))
+        sc("X", self.do_clear_selection)
         sc("]", lambda: self.do_shift_sel(+1.0))
         sc("Shift+Up", lambda: self.do_shift_sel(-1.0))
         sc("Shift+Down", lambda: self.do_shift_sel(+1.0))

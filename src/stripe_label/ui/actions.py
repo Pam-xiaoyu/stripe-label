@@ -109,6 +109,14 @@ class DocActions:
         if not self._no_selection():
             self._after_edit()
 
+    def do_clear_selection(self) -> None:
+        """X：取消选区（之后中键拖动又是平移）。"""
+        if self.doc is None or self.busy:
+            return
+        self.doc.selection = None
+        self.view.set_hint("")
+        self._update_panels()
+
     def do_invalid_toggle(self) -> None:
         """V：选中区域在"无效 / 恢复"之间切换。"""
         if self._guard():

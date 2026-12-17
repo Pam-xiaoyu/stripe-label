@@ -8,7 +8,7 @@ import time
 import numpy as np
 import pytest
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -123,6 +123,22 @@ def test_edit_shortcuts_ignored_while_busy(win: MainWindow):
     assert (np.asarray(doc.st.src[100:151]) != 0).all()
     assert wait_idle(win)
     assert win.doc.index == 1
+
+
+def test_clear_selection(win: MainWindow):
+    doc = win.doc
+    doc.selection = (100, 150)
+    win.do_clear_selection()
+    assert doc.selection is None
+    # 取消选区后，中键拖动是平移而不是挪选区
+    v = win.view
+    v.set_zoom(4.0)
+    cx0 = v.view.cx
+    pos = QPoint(*(int(round(c)) for c in v.img_to_widget(300.0, float(doc.st.y[300]))))
+    QTest.mousePress(v, Qt.MiddleButton, Qt.NoModifier, pos)
+    QTest.mouseMove(v, QPoint(pos.x() + 30, pos.y()))
+    QTest.mouseRelease(v, Qt.MiddleButton, Qt.NoModifier, QPoint(pos.x() + 30, pos.y()))
+    assert v.view.cx < cx0 and not doc.dirty
 
 
 def test_arrow_keys_pan_view(win: MainWindow):
