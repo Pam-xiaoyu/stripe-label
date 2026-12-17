@@ -43,14 +43,14 @@ def atomic_write_text(p: Path, text: str) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".tmp{os.getpid()}")
     last: Exception | None = None
-    for i in range(6):
+    for i in range(12):
         try:
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, p)
             return
-        except PermissionError as e:            # Windows 上文件被短暂占用
+        except PermissionError as e:            # Windows 上被杀毒/同步短暂占用
             last = e
-            time.sleep(0.05 * (i + 1))
+            time.sleep(0.1 + 0.05 * i)
     raise last if last else RuntimeError("写入失败")
 
 

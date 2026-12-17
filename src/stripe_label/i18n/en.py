@@ -1,0 +1,99 @@
+# -*- coding: utf-8 -*-
+"""English UI texts. Key set must match zh_CN.py exactly (locked by tests)."""
+
+TEXTS = {
+    # Menus / toolbar
+    "menu_file": "File",
+    "menu_help": "Help",
+    "act_open_folder": "Open image folder…",
+    "act_open_project": "Open project file…",
+    "act_save": "Save",
+    "act_save_next": "Save & next",
+    "act_auto_batch": "Batch auto-init…",
+    "act_guide": "Labeling guide",
+    "act_about": "About",
+    "act_exit": "Exit",
+    "lbl_definition": "Definition",
+    "lbl_language": "Language",
+    # Files panel
+    "files_title": "Files {done}/{total}",
+    "files_all": "All",
+    "files_pending": "Pending",
+    "files_done": "Reviewed",
+    "files_search": "Search…",
+    "files_legend": "✓ reviewed · ● labeled · ○ none",
+    # Status bar
+    "status_saved": "Saved → {path}",
+    "status_alerts": "alerts {n}",
+    "status_index": "image {i}/{total} · {name}",
+    "status_unsaved": "unsaved",
+    "status_reviewed": "reviewed",
+    # View corner hint
+    "view_pos": "col {x} · y {y} · {z}×",
+    "hint_no_selection": "no selection: L-drag in the main view",
+    "hint_deleted": "deleted {n} cols (Ctrl+Z to undo)",
+    "hint_invalidated": "invalidated {n} cols",
+    "hint_restored": "restored {n} cols",
+    "hint_copied": "copied previous frame ({n} cols differ >2px)",
+    "hint_no_prev": "no previous-frame labels",
+    "hint_refit": "refit {n} cols",
+    "hint_retrack": "retracked from col {seed}",
+    "hint_no_seed": "seed col has no value: Ctrl+click the stripe first",
+    "hint_extended": "extended to full stripe",
+    "hint_already_full": "already full width",
+    "hint_narrow": "narrow span: press E to extend to full stripe",
+    "hint_smoothed": "smoothed {n} cols",
+    "hint_line_fill": "filled straight line",
+    "hint_interpolated": "interpolated through control points",
+    "hint_need_points": "fewer than 2 control points",
+    "hint_auto": "auto init ({mode})",
+    "hint_loaded": "loaded saved labels",
+    # Dialogs
+    "dlg_open_folder_title": "Choose image folder",
+    "dlg_labels_title": "Choose label output folder",
+    "dlg_labels_hint": "Labels are stored here, mirrored and same-named as images (default: a sibling folder 'labels')",
+    "dlg_annotator_title": "Annotator",
+    "dlg_annotator_label": "Name (stored in each image's metadata for merge/stats):",
+    "dlg_open_project_title": "Open project file",
+    "dlg_project_filter": "Project files (*.stripelabel.json)",
+    "dlg_help_title": "Labeling guide",
+    "dlg_about_title": "About stripe-label",
+    "dlg_about_body": "stripe-label {version}\nSemi-automatic laser-stripe centerline annotation\nauto init + fine manual correction\nLicense: MIT",
+    "msg_no_images": "No images in that folder (jpg/jpeg/png/bmp/tif)",
+    "msg_project_error": "Cannot read project file: {err}",
+    "msg_auto_batch_done": "Batch auto-init done: {done} images, skipped {skipped} reviewed",
+    "msg_auto_batch_title": "Batch auto-init",
+    "msg_loading": "loading…",
+    # Guide
+    "guide_body": (
+        "<h3>Per-image loop: look → fix → space</h3>"
+        "<p>The labeling span is the <b>whole stripe</b> (both straight sections too); "
+        "columns fully buried by arc light are marked invalid and excluded from evaluation.</p>"
+        "<p><b>① Look (10s)</b>: sweep the main view left to right — is the green line centered "
+        "in the bright stripe? (wheel zooms, arrow keys pan)</p>"
+        "<p><b>② Fix — six core operations</b>:</p>"
+        "<table>"
+        "<tr><td>a small span is off</td><td>L-drag to select → <b>F</b> (refit nearby)</td></tr>"
+        "<tr><td>a few columns wrong</td><td><b>Ctrl+click</b> at the correct position</td></tr>"
+        "<tr><td>an arc is mis-shaped</td><td>Ctrl+click 3–5 points along it → select → <b>I</b> (smooth curve)</td></tr>"
+        "<tr><td>a span lost tracking</td><td>Ctrl+click a correct spot → select the bad span → <b>Shift+F</b> retrack from it</td></tr>"
+        "<tr><td>a span is unwanted</td><td>select → <b>Del</b> (=invalid; Ctrl+Z to undo)</td></tr>"
+        "<tr><td>oops</td><td><b>Ctrl+Z / Ctrl+Y</b></td></tr>"
+        "</table>"
+        "<p><b>③ Accept</b>: <b>Space</b>. If there are alerts the first press just jumps to one; press again to save and move on.</p>"
+        "<p><b>④ Next image</b>: space advances; if adjacent frames look the same press <b>C</b> to copy the previous line.</p>"
+        "<h3>More</h3>"
+        "<ul>"
+        "<li>Pan: arrow keys / middle-drag; Zoom: wheel (cursor-anchored), 0 = fit image</li>"
+        "<li>Move selection: Shift+↑/↓ by 1 px, Ctrl+Shift+↑/↓ by 0.1 px, middle-drag inside</li>"
+        "<li>R-drag = invalid paint, Ctrl+R-drag = restore; T smooth, L line fill</li>"
+        "<li>E extend to full stripe; O old labels; K alt definitions; G brightness; N next alert</li>"
+        "<li>D/A next/previous; U next pending; click the file list to jump; Ctrl+S save only</li>"
+        "</ul>"
+        "<h3>Convention</h3>"
+        "<p>Automatic operations (refit, retrack, copy previous, extend) never overwrite "
+        "manually set values or pinned points; edited columns are marked manual, "
+        "automatic ones auto — all per-column in the metadata.</p>"
+    ),
+    "guide_body_en": "",
+}

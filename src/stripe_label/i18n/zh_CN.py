@@ -1,0 +1,96 @@
+# -*- coding: utf-8 -*-
+"""中文界面文案。键集合必须与 en.py 完全一致（tests/test_i18n.py 锁住）。"""
+
+TEXTS = {
+    # 菜单 / 工具栏
+    "menu_file": "文件",
+    "menu_help": "帮助",
+    "act_open_folder": "打开图像文件夹…",
+    "act_open_project": "打开项目文件…",
+    "act_save": "保存",
+    "act_save_next": "保存并下一张",
+    "act_auto_batch": "批量自动初值…",
+    "act_guide": "标注指南",
+    "act_about": "关于",
+    "act_exit": "退出",
+    "lbl_definition": "中心定义",
+    "lbl_language": "语言",
+    # 文件面板
+    "files_title": "文件 {done}/{total}",
+    "files_all": "全部",
+    "files_pending": "未复核",
+    "files_done": "已复核",
+    "files_search": "搜索…",
+    "files_legend": "✓ 已复核 · ● 已标未复核 · ○ 无标注",
+    # 状态栏
+    "status_saved": "已保存 → {path}",
+    "status_alerts": "告警 {n}",
+    "status_index": "第 {i}/{total} 张 · {name}",
+    "status_unsaved": "未保存",
+    "status_reviewed": "已复核",
+    # 主视图角标与提示
+    "view_pos": "列 {x} · y {y} · {z}×",
+    "hint_no_selection": "未框选：主视图里左键拖动框选",
+    "hint_deleted": "已删除 {n} 列（Ctrl+Z 撤销）",
+    "hint_invalidated": "已标无效 {n} 列",
+    "hint_restored": "已恢复 {n} 列",
+    "hint_copied": "已复制上一帧（差 >2 px 的列 {n}，黄色提示）",
+    "hint_no_prev": "没有上一帧标注",
+    "hint_refit": "重算 {n} 列",
+    "hint_retrack": "已从列 {seed} 重新跟踪",
+    "hint_no_seed": "种子列没有值：先在正确位置 Ctrl+单击",
+    "hint_extended": "已扩展到整条条纹",
+    "hint_already_full": "已经是全宽",
+    "hint_narrow": "窄范围标注：按 E 扩展到整条条纹",
+    "hint_smoothed": "平滑 {n} 列",
+    "hint_line_fill": "已按两端补直线",
+    "hint_interpolated": "已按控制点连线",
+    "hint_need_points": "控制点少于 2 个",
+    "hint_auto": "自动初值（{mode}）",
+    "hint_loaded": "已加载已保存标注",
+    # 对话框
+    "dlg_open_folder_title": "选择图像文件夹",
+    "dlg_labels_title": "选择标注保存文件夹",
+    "dlg_labels_hint": "标注将存到这里，与图像同名镜像（默认：图像文件夹同级的 labels）",
+    "dlg_annotator_title": "标注人",
+    "dlg_annotator_label": "姓名（记入每张图的元数据，用于多人合并统计）：",
+    "dlg_open_project_title": "打开项目文件",
+    "dlg_project_filter": "项目文件 (*.stripelabel.json)",
+    "dlg_help_title": "标注指南",
+    "dlg_about_title": "关于 stripe-label",
+    "dlg_about_body": "stripe-label {version}\n半自动激光条纹中心线标注工具\n自动初值 + 人工细微校正\n许可证：MIT",
+    "msg_no_images": "该文件夹下没有图像（支持 jpg/jpeg/png/bmp/tif）",
+    "msg_project_error": "项目文件读不了：{err}",
+    "msg_auto_batch_done": "批量自动初值完成：{done} 张，跳过已复核 {skipped} 张",
+    "msg_auto_batch_title": "批量自动初值",
+    "msg_loading": "装载中…",
+    # 指南（长文本）
+    "guide_body": (
+        "<h3>每张图的循环：看 → 修 → 空格</h3>"
+        "<p>标注范围是<b>整条条纹</b>（两边直线段也算）；条纹被弧光完全淹没的列标无效、不参与评测。</p>"
+        "<p><b>① 看（10 秒）</b>：主视图里从左到右扫一遍，绿线是不是贴着白色亮带的正中间（滚轮缩放，方向键平移）。</p>"
+        "<p><b>② 修——六个核心操作</b>：</p>"
+        "<table>"
+        "<tr><td>一小段不准</td><td>左键拖框选 → <b>F</b>（原位置附近重算）</td></tr>"
+        "<tr><td>个别几列不对</td><td>在正确位置 <b>Ctrl+单击</b></td></tr>"
+        "<tr><td>一段弧线形状不对</td><td>沿正确位置 Ctrl+单击 点 3–5 个 → 框选 → <b>I</b> 连成平滑曲线</td></tr>"
+        "<tr><td>整段跟丢了</td><td>先 Ctrl+单击 一处正确位置 → 框选跑偏段 → <b>Shift+F</b> 从那里重新跟踪</td></tr>"
+        "<tr><td>一整段不要了</td><td>框选 → <b>Delete</b>（=标无效；Ctrl+Z 撤销）</td></tr>"
+        "<tr><td>改错了</td><td><b>Ctrl+Z / Ctrl+Y</b></td></tr>"
+        "</table>"
+        "<p><b>③ 接受</b>：<b>空格</b>。有告警时第一次按只跳到告警处，再按一次才保存进下一张。</p>"
+        "<p><b>④ 下一张</b>：空格自动进下一张；相邻帧几乎一样时先按 <b>C</b> 复制上一帧。</p>"
+        "<h3>更多</h3>"
+        "<ul>"
+        "<li>平移：方向键 / 中键拖动；缩放：滚轮（光标锚定），0=整图适配</li>"
+        "<li>挪选区：Shift+↑/↓ 整体 1 px，Ctrl+Shift+↑/↓ 0.1 px，选区内中键拖动</li>"
+        "<li>右键拖过=标无效，Ctrl+右键拖过=恢复；T 平滑选区，L 两端补直线</li>"
+        "<li>E 扩展到整条条纹；O 参照旧标注；K 另两种定义参考线；G 亮度显示；N 下一个告警</li>"
+        "<li>D/A 下一张/上一张；U 下一张未复核；文件列表单击直接跳转；Ctrl+S 只保存</li>"
+        "</ul>"
+        "<h3>约定</h3>"
+        "<p>自动操作（重算、重跟踪、沿用上一帧、扩展）不会覆盖人工设的值和控制点；"
+        "你改过的列记为 manual，自动算的记为 auto，元数据里逐列可查。</p>"
+    ),
+    "guide_body_en": "",
+}
