@@ -1,9 +1,19 @@
-"""与界面无关的标注算法：中心定义、自动初值、编辑操作、标注 IO、项目文件映射。"""
+"""与界面无关的标注算法：中心定义、自动初值、编辑操作、标注 IO、项目文件映射、文档模型。"""
 
-from .defs import BandFit, DEFNAMES, fit_at, fit_window, prep_derivs, spread_of
+from .defs import (
+    DEFNAMES,
+    BandFit,
+    FitColumns,
+    fit_at,
+    fit_many,
+    fit_window,
+    prep_derivs,
+    spread_of,
+)
+from .doc import ImageDoc, open_document
 from .edit import LabelState
 
 __all__ = [
-    "BandFit", "DEFNAMES", "LabelState",
-    "fit_at", "fit_window", "prep_derivs", "spread_of",
+    "DEFNAMES", "BandFit", "FitColumns", "ImageDoc", "LabelState",
+    "fit_at", "fit_many", "fit_window", "prep_derivs", "spread_of", "open_document",
 ]

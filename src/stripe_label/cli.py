@@ -1,4 +1,4 @@
-"""命令行入口。当前版本：批量自动初值与统计（GUI 在后续轮次接入）。"""
+"""命令行入口：``stripe-label [--project 项目文件]`` 打开标注界面。"""
 
 from __future__ import annotations
 
@@ -14,36 +14,25 @@ def main(argv: list[str] | None = None) -> int:
         description="半自动激光条纹中心线标注工具（自动初值 + 人工细微校正）",
     )
     ap.add_argument("--version", action="version", version=f"stripe-label {__version__}")
-    sub = ap.add_subparsers(dest="cmd")
-    sub.add_parser("gui", help="打开标注界面（默认）")
-    sub.add_parser("auto", help="批量出自动初值（不覆盖已复核的标注）")
-    sub.add_parser("stats", help="统计标注进度（总数/已复核/仅自动/无标注）")
-    sub.add_parser("merge", help="合并多个标注文件夹，冲突清单落盘")
-    sub.add_parser("audit", help="逐图审计：有效列占比、人工占比、告警数")
     ap.add_argument("--project", default=None,
-                    help="项目文件（.stripelabel.json）；gui 用")
+                    help="项目文件（.stripelabel.json）；不给就打开上一次的项目")
     args = ap.parse_args(argv)
-    if args.cmd in (None, "gui"):
-        return _run_gui(args.project)
-    print(f"子命令 {args.cmd} 在后续版本实现（当前已交付：界面 + 核心库 + 项目文件）。")
-    return 0
+    return run_gui(args.project)
 
 
-def _run_gui(project_path: str | None) -> int:
-    import sys as _sys
-
+def run_gui(project_path: str | None = None) -> int:
+    """启动界面。装载/保存在工作线程里跑，把 Python 的线程切换间隔调短一点，
+    界面线程在工作线程算东西时也能及时拿到时间片。"""
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
     from .core.project import load_project
     from .ui.app import MainWindow
 
-    app = QApplication.instance() or QApplication(_sys.argv)
-    settings = QSettings("stripe-label", "stripe-label")
-    project = None
-    if project_path:
-        project = load_project(project_path)
-    win = MainWindow(project=project, settings=settings)
+    sys.setswitchinterval(0.002)
+    app = QApplication.instance() or QApplication(sys.argv)
+    project = load_project(project_path) if project_path else None
+    win = MainWindow(project=project, settings=QSettings("stripe-label", "stripe-label"))
     win.show()
     return app.exec()
 

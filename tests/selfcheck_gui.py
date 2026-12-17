@@ -1,0 +1,223 @@
+"""真实窗口平台下的自检（不是 pytest 用例，手动跑）：
+
+    .venv\\Scripts\\python.exe -X utf8 tests\\selfcheck_gui.py [--real-labels]
+
+在**标注副本**上启动真实界面（窗口会真的弹出来），用 Qt 的输入模拟去点文件列表、
+滚轮缩放、Ctrl+单击、Ctrl+Z、空格，量界面线程最长一次卡了多久，并存几张截图。
+
+产物在 ``.pytest-out/selfcheck/``：``summary.json``、``*.png``。
+``--real-labels`` 只把标注副本换成真实的 labels_v2（会真的保存，一般不要用）。
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
+tempfile.tempdir = str(ROOT / ".pytest-out")
+
+import numpy as np  # noqa: E402
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+IMAGES = Path(r"D:\data\hegd\hegd\3-多噪声")
+REAL_LABELS = Path(r"D:\data\lsc\artifacts\labels_v2")
+OUT = ROOT / ".pytest-out" / "selfcheck"
+TARGETS = [10, 60, 100, 200, 300, 348, 0, 30, 410, 5]   # 已复核的、未复核的、最慢的都有
+
+
+class Heartbeat:
+    """10 ms 一次心跳，记录界面线程最长一次没响应多久。"""
+
+    def __init__(self):
+        self.timer = QTimer()
+        self.timer.timeout.connect(self._tick)
+        self.last = time.perf_counter()
+        self.max_stall = 0.0
+
+    def _tick(self):
+        now = time.perf_counter()
+        self.max_stall = max(self.max_stall, now - self.last)
+        self.last = now
+
+    def reset(self):
+        self.max_stall = 0.0
+        self.last = time.perf_counter()
+
+    def start(self):
+        self.timer.start(10)
+
+
+def wait_idle(win, timeout=30.0):
+    app = QApplication.instance()
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.processEvents()
+        if not win.busy and not win._tasks and win.doc is not None and win._want_index == win.doc.index:
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def pump(app, ms=150):
+    end = time.monotonic() + ms / 1000.0
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.005)
+
+
+def click_item(win, idx: int) -> float:
+    for r in range(win.files.listw.count()):
+        it = win.files.listw.item(r)
+        if int(it.data(0x0100)) == idx:
+            win.files.listw.scrollToItem(it)
+            QApplication.instance().processEvents()
+            pos = win.files.listw.visualItemRect(it).center()
+            t = time.perf_counter()
+            QTest.mouseClick(win.files.listw.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(pos))
+            return time.perf_counter() - t
+    raise RuntimeError(f"列表里没有第 {idx} 张")
+
+
+def main() -> int:
+    real = "--real-labels" in sys.argv
+    OUT.mkdir(parents=True, exist_ok=True)
+    for old in OUT.glob("*.png"):
+        old.unlink()
+    work = Path(tempfile.mkdtemp(prefix="run_", dir=OUT))
+    if real:
+        labels, meta = REAL_LABELS / "3-多噪声", REAL_LABELS / "_meta"
+    else:
+        shutil.copytree(REAL_LABELS / "3-多噪声", work / "labels" / "3-多噪声")
+        shutil.copytree(REAL_LABELS / "_meta", work / "labels" / "_meta")
+        labels, meta = work / "labels" / "3-多噪声", work / "labels" / "_meta"
+
+    from stripe_label.core.project import Project, load_project, save_project
+    from stripe_label.ui.app import MainWindow
+
+    pf = work / "selfcheck.stripelabel.json"
+    save_project(Project(images_dir=IMAGES, labels_dir=labels, meta_dir=meta,
+                         reference_dir=IMAGES,
+                         settings={"definition": "midline", "annotator": "selfcheck", "label_set": "gt_v2"},
+                         base_dir=work), pf)
+
+    app = QApplication([])
+    QMessageBox.information = staticmethod(lambda *a, **k: QMessageBox.Ok)
+    QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.Ok)
+    win = MainWindow(project=load_project(pf), settings=QSettings(str(work / "s.ini"), QSettings.IniFormat),
+                     start_index=60)
+    win.resize(1600, 1000)
+    win.show()
+    if not wait_idle(win):
+        print("启动后 30 秒还没有装载完")
+        return 1
+    hb = Heartbeat()
+    hb.start()
+    pump(app, 200)
+
+    report = {"targets": [], "zoom_levels": []}
+
+    # ---- 1. 点击文件列表切图 ----
+    for idx in TARGETS:
+        hb.reset()
+        handler = click_item(win, idx)
+        ok = wait_idle(win)
+        pump(app, 120)
+        d = win.doc
+        report["targets"].append({
+            "index": idx, "loaded": ok and d.index == idx, "handler_ms": round(handler * 1000, 1),
+            "max_ui_stall_ms": round(hb.max_stall * 1000, 1), "reviewed": bool(d.st.reviewed),
+            "dirty_after_open": bool(d.dirty), "status": d.status, "span": list(d.span),
+        })
+        print(f"点击 -> {idx:4d}: 处理 {handler * 1000:6.1f} ms | 界面最长卡顿 {hb.max_stall * 1000:6.1f} ms | "
+              f"已复核 {int(d.st.reviewed)} | 打开后 dirty {int(d.dirty)} | {d.status}")
+
+    # ---- 2. 缩放：滚轮放大到 6 倍再平移，确认标注线压在条纹上 ----
+    win.switch_to(10)                     # 一张已复核的图
+    wait_idle(win)
+    pump(app, 100)
+    doc = win.doc
+    v = win.view
+    v.setFocus()
+    shots = [("fit", None, 0), ("zoom2", 2.0, 0), ("zoom6", 6.0, 0), ("zoom6_pan", 6.0, 260)]
+    for name, zoom, shift in shots:
+        hb.reset()
+        v.fit()
+        if zoom is not None:
+            # 用真实的滚轮事件放大
+            center = QPoint(v.width() // 2, v.height() // 2)
+            col = int(np.clip(np.median(doc.st.valid_cols()), 0, doc.W - 1)) + shift
+            v.jump_to(col, float(doc.st.y[col]))
+            n = int(round(np.log(zoom / v.zoom()) / np.log(1.25)))
+            for _ in range(n):
+                QTest.mouseClick(v.viewport() if hasattr(v, "viewport") else v, Qt.NoButton,
+                                 Qt.NoModifier, center, Qt.ScrollAdd, Qt.Vertical) if False else None
+                from PySide6.QtGui import QWheelEvent
+                from PySide6.QtCore import QPointF, QPoint as QPt
+                ev = QWheelEvent(QPointF(center), QPointF(v.mapToGlobal(center)), QPt(0, 120), QPt(0, 120),
+                                 Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+                app.sendEvent(v, ev)
+                app.processEvents()
+        pump(app, 150)
+        win.grab().save(str(OUT / f"{name}.png"))
+        report["zoom_levels"].append({"name": name, "zoom": round(v.zoom(), 3),
+                                      "max_ui_stall_ms": round(hb.max_stall * 1000, 1)})
+        print(f"缩放 {name}: {v.zoom():.2f}x，界面最长卡顿 {hb.max_stall * 1000:.1f} ms -> {name}.png")
+
+    # ---- 3. 真实键盘 / 鼠标编辑：Ctrl+单击设点 → Ctrl+Z 撤销 ----
+    win.switch_to(61)
+    wait_idle(win)
+    pump(app, 100)
+    doc = win.doc
+    v.fit()
+    pump(app, 100)
+    x = 300
+    y = float(doc.st.y[x])
+    pos = QPoint(*(int(round(c)) for c in v.img_to_widget(x, y + 2.0)))
+    n_pin = int(doc.st.pinned.sum())
+    QTest.mouseClick(v, Qt.LeftButton, Qt.ControlModifier, pos)
+    pump(app, 80)
+    pinned_after = int(doc.st.pinned.sum())
+    QTest.keyClick(v, Qt.Key_Z, Qt.ControlModifier)
+    pump(app, 80)
+    report["edit"] = {"pinned_before": n_pin, "pinned_after_ctrl_click": pinned_after,
+                      "pinned_after_undo": int(doc.st.pinned.sum())}
+    print(f"Ctrl+单击设点：控制点 {n_pin} -> {pinned_after}；Ctrl+Z 后 -> {int(doc.st.pinned.sum())}")
+
+    # ---- 4. 空格复核并进下一张（写到标注副本）----
+    was = win.doc.index
+    for _ in range(4):
+        if win.doc.alerts_mask().any() and not win._space_warned:
+            QTest.keyClick(v, Qt.Key_Space)
+            pump(app, 80)
+    QTest.keyClick(v, Qt.Key_Space)
+    ok = wait_idle(win)
+    pump(app, 150)
+    report["space"] = {"from": was, "to": win.doc.index, "saved_reviewed": bool(
+        json.loads((meta / (win.images[was].stem + ".json")).read_text(encoding="utf-8")).get("reviewed"))}
+    print(f"空格：第 {was} 张标记已复核并保存，进入第 {win.doc.index} 张（装载完成 {ok}）")
+
+    # ---- 5. 关窗口 ----
+    hb.reset()
+    win.close()
+    pump(app, 200)
+    report["close_stall_ms"] = round(hb.max_stall * 1000, 1)
+    (OUT / "summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    worst = max(t["max_ui_stall_ms"] for t in report["targets"])
+    print(f"\n切图时界面最长一次卡顿：{worst:.0f} ms；关窗口 {report['close_stall_ms']:.0f} ms")
+    print(f"截图与 summary.json 在 {OUT}")
+    if not real:
+        shutil.rmtree(work, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,194 @@
+"""主视图（离屏渲染）：标注线必须压在图像的条纹上——任何缩放、任何平移。
+
+直接量渲染出来的截图像素：绿色标注线的中心行、白色亮带的中心行，两者都要落在
+"按坐标变换算出来的位置"上。这是"标注线和图像不重叠"那个 bug 的回归测试。
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+
+from stripe_label.core.doc import open_document
+from stripe_label.core.project import scan_images
+from stripe_label.ui import theme
+from stripe_label.ui.geometry import anchored_center, clamp_zoom, visible_rect
+from stripe_label.ui.view import StripeView
+
+from tests.helpers import make_project, synthetic_scene
+
+
+def _rgb(hex_color: str) -> tuple[int, int, int]:
+    return tuple(int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
+
+
+def _render(view: StripeView) -> np.ndarray:
+    """把控件画到一张图上，返回 [高, 宽, 3] 的 RGB 数组。"""
+    img = view.grab().toImage().convertToFormat(QImage_FormatRGB32())
+    arr = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.width(), 4)
+    return arr[:, :, :3][:, :, ::-1].copy()
+
+
+def QImage_FormatRGB32():
+    from PySide6.QtGui import QImage
+
+    return QImage.Format_RGB32
+
+
+def _centers(arr: np.ndarray, view: StripeView, x: float, y: float) -> tuple[float, float, float]:
+    """渲染图里第 x 列：标注线中心行、亮带中心行（亮度加权重心）、期望行。"""
+    wx, wy = view.img_to_widget(x, y)
+    col = arr[:, int(round(wx)), :].astype(float)
+    r, g, b = col[:, 0], col[:, 1], col[:, 2]
+    rows = np.arange(col.shape[0])
+    line = (g - r > 30) & (g - b > 8)                      # 绿线（含抗锯齿的过渡色）
+    assert line.any(), "没画标注线"
+    c_line = float(rows[line].mean())
+
+    # 亮带重心：被绿线盖住的行用上下最近的亮行线性插值补上，再按亮度加权
+    z = view.zoom()
+    win = (rows >= wy - 6 * z - 6) & (rows <= wy + 6 * z + 6)
+    w = np.clip(np.maximum(np.maximum(r, g), b) - 60.0, 0.0, None)
+    covered = line | (np.abs(rows - c_line) <= 1.5)
+    use = win & ~covered
+    w_int = np.interp(rows, rows[use], w[use])              # 窗口外、被盖住的行都插值
+    w_final = np.where(win, np.where(covered, w_int, w), 0.0)
+    c_bright = float((w_final * rows).sum() / w_final.sum())
+    return c_line, c_bright, float(wy)
+
+
+@pytest.fixture()
+def scene(qapp, tmp_path):
+    proj = make_project(tmp_path, n=1)
+    imgs = scan_images(proj)
+    doc = open_document(proj, imgs[0], 0, imgs)
+    # 把标注线精确放到合成条纹的真值上：这里测的是"画得对不对"，不是算法准不准
+    doc.st.y[:] = synthetic_scene(seed=0)[1]
+    doc.refresh_quality()
+    view = StripeView()
+    view.resize(900, 560)
+    view.set_doc(doc)
+    return view, doc
+
+
+# 避开辉光柱（438–442）、暗段（600–631）和飞溅亮斑所在列
+COLUMNS = [60, 250, 400, 470, 500, 520, 540, 560, 650, 790]
+
+
+@pytest.mark.parametrize("zoom,dx,dy", [
+    (None, 0.0, 0.0),          # 整图适配
+    (2.0, 37.3, 12.1),
+    (6.0, 100.7, 5.2),
+    (0.9, -200.5, 20.0),
+])
+def test_label_line_overlaps_stripe_at_any_zoom(scene, zoom, dx, dy):
+    view, doc = scene
+    view.show()
+    view._zoom_inited = True
+    if zoom is None:
+        view.fit()
+    else:
+        view.view.zoom = zoom
+        view.view.cx = doc.W / 2 + dx
+        view.view.cy = doc.H / 2 + dy
+        view.view.at_fit = False
+    QApplication_instance().processEvents()
+    arr = _render(view)
+    checked = 0
+    for x in COLUMNS:
+        wx, wy = view.img_to_widget(x, doc.st.y[x])
+        if not (2 < wx < view.width() - 2 and 2 < wy < view.height() - 2):
+            continue                                           # 平移后这一列不在视口里
+        c_line, c_bright, want = _centers(arr, view, x, doc.st.y[x])
+        assert abs(c_line - want) <= 1.5, f"列 {x} 标注线中心 {c_line:.1f} ≠ 期望 {want:.1f}"
+        assert abs(c_bright - want) <= 1.5, f"列 {x} 亮带中心 {c_bright:.1f} ≠ 标注线 {want:.1f}"
+        checked += 1
+    assert checked >= 4                                       # 每种缩放至少量到 4 列
+
+
+def QApplication_instance():
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance()
+
+
+def test_zoom_at_cursor_keeps_point_under_cursor(scene):
+    view, doc = scene
+    view.fit()
+    px, py = 300.0, 200.0
+    before = view.widget_to_img(px, py)
+    for _ in range(6):
+        view.zoom_at(px, py, 1.25)
+    after = view.widget_to_img(px, py)
+    assert after == pytest.approx(before, abs=1e-6)
+    assert view.zoom() > 2.0
+
+
+def test_brightness_modes_render(scene):
+    view, _doc = scene
+    for mode in range(3):
+        view.set_brightness(mode)
+        assert _render(view).shape == (560, 900, 3)
+
+
+def _mouse(view: StripeView, kind: QEvent.Type, pos: tuple[float, float], button, modifier=Qt.NoModifier):
+    local = QPointF(*pos)
+    e = QMouseEvent(kind, local, view.mapToGlobal(QPoint(int(pos[0]), int(pos[1]))),
+                    button, button, modifier)
+    if kind == QEvent.MouseButtonPress:
+        view.mousePressEvent(e)
+    elif kind == QEvent.MouseButtonRelease:
+        view.mouseReleaseEvent(e)
+    else:
+        view.mouseMoveEvent(e)
+
+
+def test_click_keeps_selection_but_drag_selects(scene):
+    view, doc = scene
+    view.fit()
+    view.doc.selection = (10, 20)
+    a = view.img_to_widget(300.0, 150.0)
+    b = view.img_to_widget(320.0, 150.0)
+    _mouse(view, QEvent.MouseButtonPress, a, Qt.LeftButton)
+    _mouse(view, QEvent.MouseButtonRelease, a, Qt.LeftButton)          # 原地单击
+    assert doc.selection == (10, 20)                                    # 单击不改选区
+    _mouse(view, QEvent.MouseButtonPress, a, Qt.LeftButton)
+    _mouse(view, QEvent.MouseMove, b, Qt.LeftButton)                     # 拖 20 列
+    _mouse(view, QEvent.MouseButtonRelease, b, Qt.LeftButton)
+    assert doc.selection is not None
+    assert doc.selection[1] - doc.selection[0] >= 18                    # 框选生效
+
+
+def test_readonly_view_ignores_edits(scene):
+    view, doc = scene
+    view.fit()
+    view.readonly = True
+    pos = view.img_to_widget(300.0, float(doc.st.y[300]) + 3.0)
+    _mouse(view, QEvent.MouseButtonPress, pos, Qt.LeftButton, Qt.ControlModifier)
+    _mouse(view, QEvent.MouseButtonRelease, pos, Qt.LeftButton, Qt.ControlModifier)
+    assert not doc.st.pinned.any() and not doc.dirty
+    # 中键平移仍然可以
+    _mouse(view, QEvent.MouseButtonPress, pos, Qt.MiddleButton)
+    _mouse(view, QEvent.MouseMove, (pos[0] + 20, pos[1]), Qt.MiddleButton)
+    _mouse(view, QEvent.MouseButtonRelease, (pos[0] + 20, pos[1]), Qt.MiddleButton)
+    assert not doc.dirty
+
+
+def test_geometry_helpers():
+    cx, cy = anchored_center(500.0, 300.0, 520.0, 280.0, 4.0, 6.0)
+    # 缩放后光标下的图像点：新中心 + 偏移 / 新倍率
+    assert cx + (520.0 - 500.0) * 4.0 / 6.0 == pytest.approx(520.0)
+    assert cy + (280.0 - 300.0) * 4.0 / 6.0 == pytest.approx(280.0)
+    assert clamp_zoom(50.0, 0.5) == 32.0
+    assert clamp_zoom(0.1, 0.5) == 0.5
+    x0, y0, x1, y1 = visible_rect(type("S", (), {"zoom": 2.0, "cx": 100.0, "cy": 50.0})(), 400, 200)
+    assert (x0, x1) == (0.0, 200.0) and (y0, y1) == (0.0, 100.0)
+
+
+def test_line_color_is_distinct_from_gray():
+    """渲染对齐测试靠颜色把标注线和亮带分开：线色必须明显偏绿。"""
+    r, g, b = _rgb(theme.LINE)
+    assert g - r > 60 and g - b > 15

@@ -1,12 +1,14 @@
-"""公共样例标注 fixture：研究仓库（lsc）与本仓库各持一份相同文件，
-两边的测试都解析它——格式走样时至少一边会红。"""
+"""项目文件与路径映射；公共样例标注 fixture（研究仓库 lsc 各持一份相同文件，
+两边都解析它——格式走样时至少一边会红）。"""
 
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
 from stripe_label.core import io as lio
+from stripe_label.core.doc import open_document
 from stripe_label.core.io import decode_rle, parse_annotation
 from stripe_label.core.project import (
     Project,
@@ -18,8 +20,30 @@ from stripe_label.core.project import (
     scan_images,
 )
 
+from tests.helpers import synthetic_scene
+
 FIXTURES = Path(__file__).parent / "fixtures"
 W_SAMPLE = 32
+
+
+def test_reference_dir_is_never_written(tmp_path: Path) -> None:
+    """参照旧标注就放在图像目录里（hegd 就是这样）：工具保存只写 labels_dir。"""
+    images = tmp_path / "3-多噪声"
+    images.mkdir()
+    g, _y, _a, _b = synthetic_scene(seed=0)
+    cv2.imencode(".png", g.astype(np.uint8))[1].tofile(str(images / "a.png"))
+    ref_txt = images / "a.txt"
+    ref_txt.write_text("1 2 3\n0 0 0 0\n", encoding="utf-8")
+    pf = tmp_path / "p.stripelabel.json"
+    proj = load_project(save_project(
+        Project(images_dir=images, labels_dir=tmp_path / "labels", reference_dir=images,
+                base_dir=tmp_path), pf))
+    assert proj.path == pf.resolve()
+    assert reference_path_for(proj, images / "a.png") == ref_txt
+    out = open_document(proj, images / "a.png", 0, [images / "a.png"]).save(reviewed=True)
+    assert out == proj.labels_dir / "a.txt" and out.is_file()
+    assert ref_txt.read_text(encoding="utf-8") == "1 2 3\n0 0 0 0\n"
+    assert sorted(p.name for p in images.iterdir()) == ["a.png", "a.txt"]
 
 
 def test_sample_fixture_parses() -> None:

@@ -47,6 +47,7 @@ TEXTS = {
     "hint_interpolated": "interpolated through control points",
     "hint_need_points": "fewer than 2 control points",
     "hint_auto": "auto init ({mode})",
+    "hint_auto_oldgt": "no stripe detected: this is the OLD label line (≈3–4 px above the true center) — correct every span before accepting",
     "hint_loaded": "loaded saved labels",
     # Dialogs
     "dlg_open_folder_title": "Choose image folder",
@@ -64,6 +65,17 @@ TEXTS = {
     "msg_auto_batch_done": "Batch auto-init done: {done} images, skipped {skipped} reviewed",
     "msg_auto_batch_title": "Batch auto-init",
     "msg_loading": "loading…",
+    "msg_loading_name": "loading… {name}",
+    "status_busy": "working…",
+    "status_saving": "saving…",
+    "status_output": "label file → {path}",
+    "status_save_failed": "Save failed (edits are still in memory; Ctrl+S to retry): {err}",
+    "status_load_failed": "Failed to load: {err}",
+    "status_already_saved": "no unsaved changes",
+    "hint_alert_at": "alert at column {x}: check it, then press space again to accept",
+    "hint_auto_none": "no stripe found: Ctrl+click a point, select the span, Shift+F to retrack",
+    "dlg_labels_path_label": "Labels go to this folder (mirrored, same name as images; may be a new folder):",
+    "dlg_browse": "Browse…",
     # Guide
     "guide_body": (
         "<h3>Per-image loop: look → fix → space</h3>"
@@ -95,5 +107,4 @@ TEXTS = {
         "manually set values or pinned points; edited columns are marked manual, "
         "automatic ones auto — all per-column in the metadata.</p>"
     ),
-    "guide_body_en": "",
 }

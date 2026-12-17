@@ -1,7 +1,7 @@
-"""单张图的文档模型：装载（自动初值/旧标注/参照线）与全部编辑操作。
+"""单张图的文档模型：装载（自动初值 / 已有标注 / 参照线）与全部编辑操作。
 
-不依赖 Qt——界面层只读它的状态、调用它的方法；测试也直接驱动它。
-装载与操作逻辑从研究仓库的 `scripts/label_stripe.py` 移植，行为一致。
+不依赖 Qt——界面层只读它的状态、调用它的方法；保存和装载都是纯 Python + numpy，
+可以放在后台线程里跑。界面层不直接改 ``st`` 里的数组，一律经这里的方法。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import numpy as np
 
 from . import io as lio
 from .autoinit import track
-from .defs import fit_at, prep_derivs
+from .defs import fit_at, fit_many, prep_derivs
 from .edit import (
     SRC_AUTO,
     SRC_INVALID,
@@ -58,10 +58,10 @@ class ImageDoc:
     img: np.ndarray                      # 灰度 uint8
     g1: np.ndarray                       # 一阶导数（prep_derivs）
     st: LabelState
-    span: tuple[int, int]                # 标注范围（全宽 = 边距..W-边距）
+    span: tuple[int, int]                # 标注范围（意图）：全宽 = 边距..W-1-边距
     img_f: np.ndarray = field(default=None, repr=False)
-    old_y: np.ndarray | None = None      # 参照旧标注
-    prev_y: np.ndarray | None = None     # 上一帧
+    old_y: np.ndarray | None = None      # 参照旧标注（只读）
+    prev_y: np.ndarray | None = None     # 上一张图的标注
     alt_defs: dict = field(default_factory=dict)     # band / ridge 参考线
     quality_nearby: np.ndarray | None = None
     quality_spread: np.ndarray | None = None
@@ -72,9 +72,8 @@ class ImageDoc:
     annotator: str = ""
     label_file: Path | None = None
     meta_file: Path | None = None
-    status: str = ""
-    view: object | None = None          # UI 侧共享的 ViewState（core 不使用）
-    project: Project | None = None      # 所属项目（save 用它的 settings）
+    status: str = ""                     # 最近一次操作的提示键（界面层翻译）
+    project: Project | None = None       # 所属项目
     params: dict = field(default_factory=lambda: {"taper": 20, "refit_win": 8, "prominence": 60})
 
     # ---- 基本量 ----
@@ -90,12 +89,6 @@ class ImageDoc:
     def alerts_mask(self) -> np.ndarray:
         return alerts(self.st, self.quality_nearby, self.quality_spread)
 
-    def valid_span(self) -> tuple[int, int]:
-        cols = self.st.valid_cols()
-        if cols.size == 0:
-            return self.span
-        return int(cols[0]), int(cols[-1])
-
     def sel_mask(self) -> np.ndarray | None:
         if self.selection is None:
             return None
@@ -103,9 +96,10 @@ class ImageDoc:
         m[self.selection[0]:self.selection[1] + 1] = True
         return m
 
-    # ---- 编辑操作（核心六个 + 更多）----
+    # ---- 人工操作 ----
 
     def set_point(self, x: int, value: float, pin: bool = True) -> None:
+        """设一个控制点（默认锁定）。"""
         set_point(self.st, int(np.clip(x, 0, self.W - 1)), float(value), pin=pin)
         self.dirty = True
 
@@ -118,6 +112,40 @@ class ImageDoc:
                 return float(v)
         return float(row)
 
+    def shift_sel(self, dy: float, taper: int | None = None) -> None:
+        m = self.sel_mask()
+        if m is None:
+            self.status = "no_selection"
+            return
+        shift_span(self.st, m, float(dy),
+                   taper=int(self.params["taper"] if taper is None else taper))
+        self.dirty = True
+
+    def delete_sel(self) -> int:
+        """选中区域整体删除（= 标无效）。"""
+        m = self.sel_mask()
+        if m is None:
+            self.status = "no_selection"
+            return 0
+        n = set_invalid(self.st, m)
+        self.dirty = True
+        return n
+
+    def invalid_toggle_sel(self) -> int:
+        """选中区域在"无效 / 恢复"之间切换，返回改动的列数。"""
+        m = self.sel_mask()
+        if m is None:
+            self.status = "no_selection"
+            return 0
+        if (self.st.src[m] != SRC_INVALID).any():
+            n = set_invalid(self.st, m)
+            self.status = "invalidated"
+        else:
+            n = restore_invalid(self.st, m)
+            self.status = "restored"
+        self.dirty = True
+        return n
+
     def interpolate_sel(self) -> bool:
         m = self.sel_mask()
         if m is None:
@@ -128,44 +156,6 @@ class ImageDoc:
             self.dirty = True
             self.refresh_quality()
         return ok
-
-    def shift_sel(self, dy: float, taper: int | None = None) -> None:
-        m = self.sel_mask()
-        if m is None:
-            self.status = "no_selection"
-            return
-        shift_span(self.st, m, float(dy), taper=int(self.params["taper"] if taper is None else taper))
-        self.dirty = True
-
-    def delete_sel(self) -> int:
-        m = self.sel_mask()
-        if m is None:
-            self.status = "no_selection"
-            return 0
-        n = set_invalid(self.st, m)
-        self.dirty = True
-        return n
-
-    def restore_sel(self) -> int:
-        m = self.sel_mask()
-        if m is None:
-            return 0
-        n = restore_invalid(self.st, m)
-        self.dirty = True
-        return n
-
-    def invalid_toggle_sel(self) -> str:
-        m = self.sel_mask()
-        if m is None:
-            self.status = "no_selection"
-            return ""
-        if (self.st.src[m] != SRC_INVALID).any():
-            n = set_invalid(self.st, m)
-            self.dirty = True
-            return f"invalidated {n}"
-        n = restore_invalid(self.st, m)
-        self.dirty = True
-        return f"restored {n}"
 
     def smooth_sel(self) -> int:
         m = self.sel_mask()
@@ -187,6 +177,7 @@ class ImageDoc:
         return ok
 
     def copy_prev(self) -> tuple[int, np.ndarray, np.ndarray] | None:
+        """沿用上一张图的标注；返回 (横移, 采纳的列, 差异 >2 px 的列)。"""
         if self.prev_y is None:
             self.status = "no_prev"
             return None
@@ -194,30 +185,27 @@ class ImageDoc:
         self.dirty = True
         return res
 
-    # ---- 自动操作 ----
+    # ---- 自动操作（都不会覆盖人工设的值和控制点）----
 
     def refit_span(self) -> int:
-        """框选区域在当前值附近重算（F）。"""
+        """选中区域在当前位置附近重算（F）。返回重算出的列数。"""
         m = self.sel_mask()
         if m is None:
             self.status = "no_selection"
             return 0
+        y0 = np.where(np.isfinite(self.st.y), self.st.y, self.st.y_auto)
+        xs = np.flatnonzero(m & np.isfinite(y0))
         y_new = np.full(self.W, np.nan)
-        r = int(self.params["refit_win"])
-        for x in np.flatnonzero(m):
-            y0 = self.st.y[x] if np.isfinite(self.st.y[x]) else self.st.y_auto[x]
-            if not np.isfinite(y0):
-                continue
-            f = fit_at(self.img_f, self.g1, int(x), float(y0), r=r)
-            if f is not None and f.ok and np.isfinite(f.center(self.st.defn)):
-                y_new[x] = f.center(self.st.defn)
+        if xs.size:
+            fc = fit_many(self.img_f, self.g1, xs, y0[xs], r=int(self.params["refit_win"]))
+            y_new[xs] = np.where(fc.ok, fc.center(self.st.defn), np.nan)
         apply_auto_values(self.st, m, y_new)
         self.dirty = True
         self.refresh_quality()
-        return int(np.isfinite(y_new).sum())
+        return int(np.isfinite(y_new[xs]).sum()) if xs.size else 0
 
     def retrack_span(self) -> bool:
-        """以种子列（当前列）重新跟踪框选区域（Shift+F）。"""
+        """以当前列为中心值重新跟踪选中区域（Shift+F）。"""
         m = self.sel_mask()
         if m is None:
             self.status = "no_selection"
@@ -234,8 +222,11 @@ class ImageDoc:
         self.refresh_quality()
         return True
 
-    def extend_span(self, refresh: bool = True) -> bool:
-        """扩展到整条条纹：只在两侧缺口列上跟踪，不重算中间已有标注的列。"""
+    def extend_span(self) -> bool:
+        """扩展到整条条纹：只跟踪两侧缺口，不重算中间已有的列。
+
+        没有任何列的值变化时不算修改（缺口里本来就没有条纹）。
+        """
         cols = self.st.valid_cols()
         full_lo, full_hi = SPAN_MARGIN, self.W - 1 - SPAN_MARGIN
         if cols.size == 0:
@@ -244,7 +235,7 @@ class ImageDoc:
         if xa <= full_lo + 4 and xb >= full_hi - 4:
             self.status = "already_full"
             return False
-        did = False
+        before = self.st.y.copy()
         if xa > full_lo + 4:                       # 左侧缺口
             tr = track(self.img_f, self.g1, full_lo, int(cols[0]) - 1, defn=self.st.defn,
                        seeds=[(int(cols[0]), float(self.st.y[cols[0]]))],
@@ -252,7 +243,6 @@ class ImageDoc:
             m = np.zeros(self.W, dtype=bool)
             m[full_lo:int(cols[0])] = True
             apply_auto_values(self.st, m, tr.y)
-            did = True
         if xb < full_hi - 4:                       # 右侧缺口
             tr = track(self.img_f, self.g1, int(cols[-1]) + 1, full_hi, defn=self.st.defn,
                        seeds=[(int(cols[-1]), float(self.st.y[cols[-1]]))],
@@ -260,19 +250,16 @@ class ImageDoc:
             m = np.zeros(self.W, dtype=bool)
             m[int(cols[-1]) + 1:full_hi + 1] = True
             apply_auto_values(self.st, m, tr.y)
-            did = True
         self.span = (full_lo, full_hi)
-        self.dirty = True
-        if refresh:
-            self.refresh_quality()
-        return did
+        if not np.array_equal(before, self.st.y, equal_nan=True):
+            self.dirty = True
+        self.refresh_quality()
+        return True
 
     def refresh_quality(self) -> None:
-        """沿当前线算 band/ridge 参考线和质量数组；顺带补回 auto 列缺失的 y_auto。
+        """沿当前线算 band/ridge 参考线和告警用的质量数组；补回 auto 列缺失的 y_auto。
 
-        只对 auto 且有效的列做拟合：告警里 `nearby`/`spread` 只作用于 auto 列
-        （manual/interp 列不会被判"有更亮结构"或"定义有争议"），人工改过的列
-        不参与拟合，一张 1920 广的图省掉一半以上的拟合。
+        只对 auto 且有效的列拟合：``nearby``/``spread`` 两类告警只作用于 auto 列。
         """
         band = np.full(self.W, np.nan)
         ridge = np.full(self.W, np.nan)
@@ -281,34 +268,30 @@ class ImageDoc:
         auto = self.st.src == SRC_AUTO
         valid = np.isfinite(self.st.y)
         xs = np.flatnonzero(valid & auto)
-        for x in xs:
-            f = fit_at(self.img_f, self.g1, int(x), float(self.st.y[x]))
-            if f is None:
-                continue
-            band[x] = f.band
-            ridge[x] = f.ridge
-            nearby[x] = f.nearby_bright
-            spread[x] = max(
-                abs(f.midline - f.band) if np.isfinite(f.midline) and np.isfinite(f.band) else 0.0,
-                abs(f.midline - f.ridge) if np.isfinite(f.midline) and np.isfinite(f.ridge) else 0.0,
-            )
+        if xs.size:
+            fc = fit_many(self.img_f, self.g1, xs, self.st.y[xs])
+            band[xs] = fc.band
+            ridge[xs] = fc.ridge
+            nearby[xs] = fc.nearby_bright
+            spread[xs] = np.maximum(np.nan_to_num(np.abs(fc.midline - fc.band), nan=0.0),
+                                    np.nan_to_num(np.abs(fc.midline - fc.ridge), nan=0.0))
+            center = fc.center(self.st.defn)
+            miss = ~np.isfinite(self.st.y_auto[xs]) & np.isfinite(center)
+            self.st.y_auto[xs[miss]] = center[miss]
         self.alt_defs = {"band": band, "ridge": ridge}
         self.quality_nearby = nearby
         self.quality_spread = spread
-        missing_auto = auto & valid & ~np.isfinite(self.st.y_auto)
-        for x in np.flatnonzero(missing_auto):
-            f = fit_at(self.img_f, self.g1, int(x), float(self.st.y[x]))
-            if f is not None and np.isfinite(f.center(self.st.defn)):
-                self.st.y_auto[x] = f.center(self.st.defn)
 
     # ---- 保存 ----
 
     def save(self, reviewed: bool | None = None) -> Path:
-        """保存标注与元数据（路径在装载时已定，与图像严格同名）。"""
+        """保存标注与元数据。路径在装载时已定，与图像严格同名。
+
+        元数据里的 ``span`` 记的是标注范围（意图），不是首末有效列：全宽标注在
+        图像两端可能没有条纹，首末有效列会比范围窄。
+        """
         from .io import save_meta, save_v2
 
-        lp = self.label_file
-        mf = self.meta_file
         label_set = "gt_v2"
         if self.project is not None:
             label_set = self.project.settings.get("label_set", "gt_v2")
@@ -318,10 +301,9 @@ class ImageDoc:
             "annotator": self.annotator,
             "source_image": self.name,
         }
-        x1, x2 = save_v2(lp, self.st.y, comment=comment)
-        self.span = (x1, x2)
+        save_v2(self.label_file, self.st.y, comment=comment)
         want_reviewed = bool(self.st.reviewed if reviewed is None else reviewed)
-        save_meta(lp, mf, self.st.src, self.st.pinned, self.st.defn,
+        save_meta(self.label_file, self.meta_file, self.st.src, self.st.pinned, self.st.defn,
                   reviewed=want_reviewed,
                   extra={"annotator": self.annotator,
                          "span": [int(self.span[0]), int(self.span[1])]})
@@ -329,7 +311,7 @@ class ImageDoc:
         self.st.dirty = False
         self.dirty = False
         self.status = "saved"
-        return lp
+        return self.label_file
 
 
 # ---- 装载 ----
@@ -337,6 +319,7 @@ class ImageDoc:
 
 def _auto_init(img: np.ndarray, g1: np.ndarray, old_y: np.ndarray | None,
                full_span: tuple[int, int]) -> tuple[np.ndarray, str]:
+    """没有标注的图：动态规划跟踪 → 淡条纹宽松重试 → 参照旧线兜底。"""
     x1, x2 = full_span
     tr = track(img, g1, x1, x2)
     if int(np.isfinite(tr.y).sum()) >= RELAX_RATIO * (x2 - x1 + 1):
@@ -349,16 +332,60 @@ def _auto_init(img: np.ndarray, g1: np.ndarray, old_y: np.ndarray | None,
     return np.full(img.shape[1], np.nan), "none"
 
 
+def _label_span(meta: dict | None, project: Project, img_path: Path,
+                xa: int, xb: int, W: int, H: int) -> tuple[int, int]:
+    """标注文件对应的标注范围（意图）。
+
+    - 元数据里记了 ``span``：以它为准。
+    - 旧工具写的文件没有 ``span``：端点与参照旧标注的端点完全相同，才是"只标坡口段"
+      的旧式文件；否则按全宽算（全宽标注在两端没有条纹时，首末有效列会比范围窄）。
+    - 没有参照旧标注：按全宽算。
+    """
+    full = (SPAN_MARGIN, W - 1 - SPAN_MARGIN)
+    if meta:
+        sp = meta.get("span")
+        if isinstance(sp, (list, tuple)) and len(sp) == 2:
+            return int(sp[0]), int(sp[1])
+    rp = reference_path_for(project, img_path)
+    if rp is not None and rp.is_file():
+        try:
+            _, ok = lio.parse_annotation(rp, width=W, max_y=H)
+        except ValueError:
+            return full
+        cols = np.flatnonzero(ok)
+        if cols.size and (int(cols[0]), int(cols[-1])) == (xa, xb):
+            return xa, xb
+    return full
+
+
+def load_prev_labels(project: Project, idx: int, images: list[Path],
+                     width: int, height: int) -> np.ndarray | None:
+    """上一张图已保存的标注（宽度、高度与本图一致才用）。"""
+    if idx <= 0:
+        return None
+    pp = label_path_for(project, images[idx - 1])
+    if not pp.is_file():
+        return None
+    try:
+        y, _, _ = lio.load_v2(pp, width=width, max_y=height)
+        return y
+    except (ValueError, OSError):
+        return None
+
+
 def open_document(
     project: Project,
     img_path: Path,
     index: int,
     images: list[Path],
-    prev_labels: np.ndarray | None = None,
     definition: str | None = None,
     annotator: str = "",
+    with_prev: bool = True,
 ) -> ImageDoc:
-    """装载一张图：已有标注就加载，没有就自动初值；淡条纹宽松重试，再不行旧线兜底。"""
+    """装载一张图：已有标注就加载，没有就自动初值。
+
+    只读文件、不算界面相关的东西，可以在后台线程调用。
+    """
     img = read_image(img_path)
     g1 = prep_derivs(img)
     H, W = img.shape
@@ -371,10 +398,9 @@ def open_document(
     lp = label_path_for(project, img_path)
     mf = meta_path_for(project, img_path)
     meta = lio.load_meta(lp, meta_file=mf)
-    src_mode = "new"
+    mode = "auto"
     if lp.is_file():
         y, xa, xb = lio.load_v2(lp, width=W, max_y=H)
-        span = (xa, xb)
         st.y = y
         st.src = np.where(np.isfinite(y), SRC_AUTO, SRC_INVALID).astype(np.uint8)
         if meta:
@@ -383,12 +409,8 @@ def open_document(
             st.src = lio.decode_rle(meta.get("src", []), W)
             st.pinned = np.zeros(W, dtype=bool)
             st.pinned[np.asarray(meta.get("pinned", []), dtype=int)] = True
-            # 元数据里显式记录的标注范围优先：全宽文件两端可能有没检出的段，
-            # 只看端点会把它们误判成"旧的坡口窄标注"
-            sp = meta.get("span")
-            if isinstance(sp, (list, tuple)) and len(sp) == 2:
-                span = (int(sp[0]), int(sp[1]))
-        src_mode = "loaded"
+        span = _label_span(meta, project, img_path, xa, xb, W, H)
+        mode = "loaded"
 
     old_y = None
     rp = reference_path_for(project, img_path)
@@ -402,33 +424,26 @@ def open_document(
         y_auto, mode = _auto_init(img.astype(np.float64), g1, old_y, full_span)
         apply_auto_values(st, np.ones(W, dtype=bool), y_auto)
         span = full_span
-        src_mode = f"auto:{mode}"
+        mode = f"auto:{mode}"
 
     doc = ImageDoc(
         name=img_path.name, index=index, total=len(images), img=img, g1=g1, st=st,
-        span=span, img_f=img.astype(np.float64), old_y=old_y, prev_y=prev_labels,
+        span=span, img_f=img.astype(np.float64), old_y=old_y,
+        prev_y=load_prev_labels(project, index, images, W, H) if with_prev else None,
         cur_col=int(np.clip(W // 2, 0, W - 1)),
         reviewed=st.reviewed, annotator=annotator,
         label_file=lp, meta_file=mf, project=project,
     )
-    doc.status = src_mode
 
-    # 全宽决策：未复核的窄标注自动扩展；已复核的提示手动扩展。
-    # 扩展时先不算质量（refresh=False），由下面的 refresh_quality 一次算完。
-    cols = st.valid_cols()
-    if cols.size:
-        xa, xb = span
-        if xa > full_span[0] + 4 or xb < full_span[1] - 4:
-            if st.reviewed:
-                doc.status = "narrow_span"
-            else:
-                doc.extend_span(refresh=False)
+    # 范围比全宽窄：未复核的自动扩展到全宽；已复核的不动，只提示。
+    if st.valid.any() and (span[0] > full_span[0] + 4 or span[1] < full_span[1] - 4):
+        if st.reviewed:
+            mode = "narrow_span"
+        else:
+            doc.extend_span()
+    doc.status = mode
     doc.refresh_quality()
     vcols = st.valid_cols()
     if vcols.size:
         doc.cur_col = int(np.clip(int(np.median(vcols)), 0, W - 1))
     return doc
-
-
-# 说明：不再用全局"当前项目"句柄——每张图的文档自己持有 project 引用
-#（app 打开项目时经 open_document 传入），便于多窗口与测试隔离。

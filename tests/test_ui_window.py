@@ -1,0 +1,226 @@
+"""主窗口（离屏）：切图走后台线程、连点只装最后一张、保存流程、语言、布局。"""
+
+from __future__ import annotations
+
+import json
+import time
+
+import numpy as np
+import pytest
+
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from stripe_label.core.project import load_project, scan_images
+from stripe_label.i18n import LANGUAGES, tr
+from stripe_label.ui.app import MainWindow
+
+from tests.helpers import make_project
+
+
+def wait_idle(win: MainWindow, timeout: float = 20.0) -> bool:
+    """处理事件直到后台任务都结束、显示的是想去的那一张。"""
+    app = QApplication.instance()
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.processEvents()
+        settled = win.doc is None or win._want_index == win.doc.index
+        if not win.busy and not win._tasks and settled:
+            return True
+        time.sleep(0.005)
+    return False
+
+
+@pytest.fixture()
+def win(tmp_path, qapp):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    w = MainWindow(project=make_project(tmp_path), settings=settings)
+    assert wait_idle(w)
+    yield w
+    wait_idle(w)
+    w.close()
+    w.settings.clear()
+
+
+# ---- 装载与切图 ----
+
+
+def test_window_loads_first_image(win: MainWindow):
+    assert win.doc is not None and win.doc.index == 0
+    assert win.files.listw.count() == 3
+    assert win.images == scan_images(win.project)
+    assert win.view.doc is win.doc and not win.busy and not win.view.readonly
+
+
+def test_switch_returns_at_once_and_loads_in_background(win: MainWindow):
+    t = time.perf_counter()
+    win.switch_to(2)
+    handler = time.perf_counter() - t
+    assert handler < 0.05                       # 点击立刻返回，不等装载
+    assert win.busy and win.view.readonly       # 装载期间只能看
+    assert wait_idle(win)
+    assert win.doc.index == 2 and not win.busy and not win.view.readonly
+
+
+def test_rapid_clicks_load_only_the_last_one(win: MainWindow, monkeypatch):
+    loaded: list[int] = []
+    orig = type(win)._load
+
+    def spy(self, idx, review_current=False):
+        loaded.append(idx)
+        return orig(self, idx, review_current)
+
+    monkeypatch.setattr(type(win), "_load", spy)
+    win.switch_to(1)
+    win.switch_to(2)
+    win.switch_to(0)
+    assert wait_idle(win)
+    assert win.doc.index == 0                   # 最后点的是第 0 张
+    assert loaded == [1, 0]                     # 中间那张（2）不再装载
+
+
+def test_leaving_a_dirty_image_saves_it(win: MainWindow):
+    d0 = win.doc
+    d0.set_point(400, float(d0.st.y[400]) + 1.0)
+    assert d0.dirty
+    win.switch_to(1)
+    assert wait_idle(win)
+    lp = win.project.labels_dir / "img_0.txt"
+    assert lp.is_file()
+    win.switch_to(0)
+    assert wait_idle(win)
+    assert not win.doc.dirty
+    assert np.isfinite(win.doc.st.y[400]) and win.doc.st.pinned[400]
+
+
+def test_plain_open_does_not_mark_dirty(win: MainWindow):
+    """没有任何改动的图，切过去再切回来不应被标成"已修改"、不应写文件。"""
+    win.switch_to(1)
+    assert wait_idle(win)
+    assert not win.doc.dirty
+    assert not (win.project.labels_dir / "img_1.txt").exists()
+
+
+# ---- 编辑 ----
+
+
+def test_delete_and_undo(win: MainWindow):
+    doc = win.doc
+    y0 = doc.st.y.copy()
+    doc.selection = (100, 150)
+    win.do_delete()
+    assert (np.asarray(doc.st.src[100:151]) == 0).all()
+    win.do_undo()
+    assert np.allclose(doc.st.y[100:151], y0[100:151])
+
+
+def test_edit_shortcuts_ignored_while_busy(win: MainWindow):
+    doc = win.doc
+    doc.selection = (100, 150)
+    win.switch_to(1)
+    win.do_delete()                            # 后台在忙：不响应
+    assert (np.asarray(doc.st.src[100:151]) != 0).all()
+    assert wait_idle(win)
+    assert win.doc.index == 1
+
+
+def test_arrow_keys_pan_view(win: MainWindow):
+    win.show()
+    QApplication.instance().processEvents()
+    v = win.view
+    v.set_zoom(4.0)                             # 放大后才有平移的余地
+    cy0 = v.view.cy
+    QTest.keyClick(v, Qt.Key_Up)
+    assert v.view.cy < cy0
+    cx0 = v.view.cx
+    QTest.keyClick(v, Qt.Key_Right)
+    assert v.view.cx > cx0
+
+
+def test_profile_set_value(win: MainWindow):
+    doc = win.doc
+    col = doc.cur_col
+    target = round(float(doc.st.y[col]) + 1.7, 1)
+    win.set_col_value(col, target)
+    assert abs(doc.st.y[col] - target) < 1e-9 and not doc.st.pinned[col]
+
+
+# ---- 复核与保存 ----
+
+
+def test_space_accept_saves_reviewed_and_advances(win: MainWindow):
+    doc = win.doc
+    pressed = 0
+    while doc.alerts_mask().any() and not win._space_warned and pressed < 5:
+        win.accept_and_next()                   # 有告警：第一次只跳到告警处
+        assert win.doc is doc
+        pressed += 1
+    win.accept_and_next()
+    assert win.busy
+    assert wait_idle(win)
+    meta = json.loads((win.project.meta_dir_resolved() / "img_0.json").read_text(encoding="utf-8"))
+    assert meta["reviewed"] is True
+    assert win.doc.index == 1
+    assert win._codes[0] == 2 and "✓" in win.files.listw.item(0).text()
+    assert win.files.title.text() == tr("files_title", done=1, total=3)
+
+
+def test_switch_does_not_rebuild_files_list(win: MainWindow, monkeypatch):
+    calls = {"n": 0}
+    orig = win.files.rebuild
+    monkeypatch.setattr(win.files, "rebuild", lambda: (calls.__setitem__("n", calls["n"] + 1), orig())[1])
+    for idx in (1, 2, 0):
+        win.switch_to(idx)
+    assert wait_idle(win)
+    assert calls["n"] == 0
+
+
+def test_batch_auto_runs_in_background(win: MainWindow, monkeypatch):
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    win.batch_auto_dialog()
+    assert wait_idle(win, timeout=60)
+    assert win._codes == [0, 1, 1]              # 当前这张跳过，另外两张写了自动初值（未复核）
+
+
+def test_close_while_loading_is_safe(tmp_path, qapp):
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    w = MainWindow(project=make_project(tmp_path), settings=settings)
+    w.switch_to(2)
+    w.close()                                   # 装载还没完就关窗口
+    assert not w.isVisible()
+    w.settings.clear()
+
+
+# ---- 项目与语言 ----
+
+
+def test_open_project_roundtrip(win: MainWindow, tmp_path):
+    pf = win.project.path
+    assert pf is not None and pf.is_file()
+    w2 = MainWindow(project=load_project(pf),
+                    settings=QSettings(str(tmp_path / "s2.ini"), QSettings.IniFormat))
+    assert wait_idle(w2) and w2.doc is not None and w2.doc.index == win.doc.index
+    assert w2.settings.value("last_project", "", str) == str(pf)
+    w2.close()
+
+
+def test_language_switch(win: MainWindow):
+    vals = list(LANGUAGES.values())
+    win.lang_combo.setCurrentIndex(vals.index("English"))
+    assert tr("menu_file") == "File" and win.menu_file.title() == "File"
+    assert win.files.filter.itemText(0) == "All"
+    assert win.settings.value("language") == "en"
+    win.lang_combo.setCurrentIndex(vals.index("中文"))
+    assert tr("menu_file") == "文件" and win.files.filter.itemText(0) == "全部"
+
+
+def test_bottom_overview_side_by_side(win: MainWindow):
+    """底部概览条：左缩略图、右整条曲线并排，高度固定；主视图占大部分高度。"""
+    win.resize(1500, 940)
+    win.show()
+    QApplication.instance().processEvents()
+    assert win.overview.height() == 168 and win.overview.width() >= 800
+    assert win.view.height() > win.overview.height() * 3
+    assert win.files.height() >= 100 and win.profile.height() >= 80

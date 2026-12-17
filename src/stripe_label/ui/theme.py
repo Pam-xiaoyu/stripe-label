@@ -5,15 +5,16 @@ from __future__ import annotations
 
 # 标注元素颜色（BGR 的项目里用 RGB 三元组，Qt 用 #rrggbb）
 LINE = "#4ec9b0"          # 当前标注线（绿）
-LINE_DIM = "#2ea88e"
+BAND = "#e0a050"          # "带宽重心"定义的参考线（橙）
+RIDGE = "#c060c0"         # "Steger 脊"定义的参考线（品红）
 AUTOBASE = "#1d6e5c"      # y_auto 基准
 OLD = "#b05555"           # 参照旧标注（暗红，默认隐藏）
 PREV = "#9a9a9a"          # 上一帧
 PIN = "#ffd866"           # 控制点
-SEL_FILL = "#264f78"      # 选区（半透明蓝由绘制时 alpha 控制）
+SEL_FILL = "#3f7fbf"      # 选区边线
 ALERT = "#d7ba7d"         # 告警（琥珀）
 BAD = "#f48771"           # 无效（红）
-GRID = "#3a3a3a"
+ERROR = "#f48771"
 BG = "#1e1e1e"
 PANEL = "#252526"
 BORDER = "#3c3c3c"

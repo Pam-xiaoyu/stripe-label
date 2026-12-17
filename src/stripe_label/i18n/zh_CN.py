@@ -47,6 +47,7 @@ TEXTS = {
     "hint_interpolated": "已按控制点连线",
     "hint_need_points": "控制点少于 2 个",
     "hint_auto": "自动初值（{mode}）",
+    "hint_auto_oldgt": "没检测到条纹：沿用的是旧标注的线（比条纹中心偏上约 3–4 px），必须逐段校正后再接受",
     "hint_loaded": "已加载已保存标注",
     # 对话框
     "dlg_open_folder_title": "选择图像文件夹",
@@ -64,6 +65,17 @@ TEXTS = {
     "msg_auto_batch_done": "批量自动初值完成：{done} 张，跳过已复核 {skipped} 张",
     "msg_auto_batch_title": "批量自动初值",
     "msg_loading": "装载中…",
+    "msg_loading_name": "装载中… {name}",
+    "status_busy": "处理中…",
+    "status_saving": "保存中…",
+    "status_output": "标注文件 → {path}",
+    "status_save_failed": "保存失败（改动还在内存里，按 Ctrl+S 重试）：{err}",
+    "status_load_failed": "装载失败：{err}",
+    "status_already_saved": "没有未保存的改动",
+    "hint_alert_at": "列 {x} 有告警：看一眼，再按一次空格接受",
+    "hint_auto_none": "没有找到条纹：Ctrl+单击 设点，框选后 Shift+F 重新跟踪",
+    "dlg_labels_path_label": "标注保存到这个文件夹（与图像同名镜像；可以是不存在的新文件夹）：",
+    "dlg_browse": "浏览…",
     # 指南（长文本）
     "guide_body": (
         "<h3>每张图的循环：看 → 修 → 空格</h3>"
@@ -92,5 +104,4 @@ TEXTS = {
         "<p>自动操作（重算、重跟踪、沿用上一帧、扩展）不会覆盖人工设的值和控制点；"
         "你改过的列记为 manual，自动算的记为 auto，元数据里逐列可查。</p>"
     ),
-    "guide_body_en": "",
 }

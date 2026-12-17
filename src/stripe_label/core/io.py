@@ -37,20 +37,23 @@ def meta_path(txt_path: str | Path) -> Path:
     return txt_path.parents[1] / "_meta" / (txt_path.stem + ".json")
 
 
-def atomic_write_text(p: Path, text: str) -> None:
-    """写文本，先临时文件再替换；被杀毒/同步占用时退避重试。"""
+def atomic_write_text(p: Path, text: str, retries: int = 10) -> None:
+    """写文本，先写临时文件再改名替换；被杀毒/同步短暂占用时退避重试。
+
+    只应在后台线程调用：最坏情况会等 ``retries`` 轮（约 3 秒）才放弃。
+    """
     p = Path(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".tmp{os.getpid()}")
     last: Exception | None = None
-    for i in range(12):
+    for i in range(retries):
         try:
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, p)
             return
         except PermissionError as e:            # Windows 上被杀毒/同步短暂占用
             last = e
-            time.sleep(0.1 + 0.05 * i)
+            time.sleep(0.05 + 0.05 * i)
     raise last if last else RuntimeError("写入失败")
 
 
@@ -123,7 +126,6 @@ def save_v2(
     端点行取首末有效列；调用方应保证两端列有效（标注工具里保存前已满足）。
     """
     y = np.asarray(y, dtype=np.float64)
-    width = int(y.size)
     valid = np.isfinite(y)
     if not valid.any():
         raise ValueError("没有有效列，拒绝保存")

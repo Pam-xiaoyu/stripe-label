@@ -1,4 +1,4 @@
-"""T02b：标注工具包的测试——中心定义、标注 IO、编辑操作、自动初值。"""
+"""核心算法测试：中心定义、标注 IO、编辑操作、自动初值。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,8 @@ from stripe_label.core.edit import (
     smooth_span,
 )
 from stripe_label.core.io import parse_annotation
+
+from tests.helpers import synthetic_scene as _scene
 
 # ---- defs：合成剖面 ----
 
@@ -323,7 +325,9 @@ def test_set_invalid_and_range() -> None:
 
 def test_undo_redo_full_state() -> None:
     st = _state()
-    y0 = st.y.copy(); src0 = st.src.copy(); pin0 = st.pinned.copy()
+    y0 = st.y.copy()
+    src0 = st.src.copy()
+    pin0 = st.pinned.copy()
     shift_span(st, _sel(200, 60, 120), 2.0, taper=0)
     set_point(st, 90, 77.0)
     set_invalid(st, _sel(200, 30, 35))
@@ -372,8 +376,10 @@ def test_alerts() -> None:
     st3.y[50:150] = 100.0 + 0.01 * np.arange(100)
     st3.y_auto[50:150] = st3.y[50:150]
     st3.src[50:150] = SRC_AUTO
-    nearby = np.zeros(200, bool); nearby[60] = True
-    spread = np.zeros(200); spread[70] = 2.0
+    nearby = np.zeros(200, bool)
+    nearby[60] = True
+    spread = np.zeros(200)
+    spread[70] = 2.0
     a3 = alerts(st3, nearby, spread)
     assert a3[60] and a3[70]
 
@@ -386,24 +392,6 @@ def test_bandfit_dataclass_center_fallback() -> None:
 
 
 # ---- autoinit：合成场景跟踪 ----
-
-
-def _scene(h: int = 300, w: int = 800, seed: int = 0):
-    """V 形坡口条纹 + 竖直辉光柱 + 暗段 + 飞溅亮斑。返回 (g, y_truth, x1, x2)。"""
-    rng = np.random.default_rng(seed)
-    r = np.arange(h, dtype=np.float64)[:, None]
-    x = np.arange(w, dtype=np.float64)[None, :]
-    y_truth = np.full(w, 100.0)
-    slope = (w * 0.45 < x) & (x < w * 0.7)
-    y_truth[slope[0]] = 100.0 + (x[0][slope[0]] - w * 0.45) * 0.3
-    y_truth[x[0] >= w * 0.7] = 100.0 + (w * 0.7 - w * 0.45) * 0.3
-    stripe = 180.0 * np.exp(-((r - y_truth[None, :]) ** 2) / (2 * 3.0**2))
-    g = 20.0 + stripe + rng.normal(0, 2.0, (h, w))
-    gx = int(w * 0.55)                                  # 辉光柱：整列饱和
-    g[:, gx - 2 : gx + 3] = 250.0
-    g[:, int(w * 0.75): int(w * 0.79)] -= 175.0         # 暗段：条纹被淹没
-    g[40:52, int(w * 0.9) - 6: int(w * 0.9) + 7] = 255.0   # 飞溅亮斑（远离条纹）
-    return np.clip(g, 0, 255), y_truth, int(w * 0.1), int(w * 0.95)
 
 
 def test_track_recovers_v_groove() -> None:

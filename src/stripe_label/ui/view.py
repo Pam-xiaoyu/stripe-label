@@ -1,67 +1,66 @@
 # -*- coding: utf-8 -*-
-"""主视图：绘制 + 缩放/平移/框选/设点等全部鼠标键盘交互。
+"""主视图：图像 + 标注线的绘制，以及缩放、平移、框选、设点等全部鼠标键盘交互。
 
 坐标约定：图像坐标 (x=列, y=行)，浮点；控件坐标是 Qt 逻辑像素。
-缩放以光标为锚点（`anchored_center` 纯函数，有单测）。
+图像和标注线用同一个变换（``img_to_widget``），所以任何缩放、任何平移下都严格重叠。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
-from ..core.edit import SRC_INVALID, set_point
 from ..core.doc import ImageDoc
+from ..core.edit import SRC_INVALID, delete_point, drag_point, restore_invalid
 from ..i18n import tr
 from . import theme
+from .geometry import (
+    ZOOM_STEP, ViewState, anchored_center, clamp_zoom, visible_rect,
+)
 
-ZOOM_MIN_FACTOR = 1.0        # 最小缩放 = 整图适配（动态算）
-ZOOM_MAX = 32.0
-ZOOM_STEP = 1.25             # 每格滚轮的倍率
+#: 左键按下后移动超过这个像素才算拖动框选，否则当作单击
+DRAG_MIN_PX = 3
+
+_LUT = {
+    1: np.clip((np.arange(256) / 255.0) ** 0.5 * 255, 0, 255).astype(np.uint8),   # 提亮暗部
+    2: np.clip((np.arange(256) / 255.0) ** 1.8 * 255, 0, 255).astype(np.uint8),   # 压暗亮部
+}
 
 
-def anchored_center(cx: float, cy: float, col: float, row: float,
-                    z_old: float, z_new: float) -> tuple[float, float]:
-    """缩放后保持 (col, row) 处的图像点不动的视图中心（纯函数，有单测）。"""
-    k = float(z_old) / float(z_new)
-    return float(col + (cx - col) * k), float(row + (cy - row) * k)
-
-
-@dataclass
-class ViewState:
-    zoom: float = 6.0
-    cx: float = 0.0            # 视图中心（图像列）
-    cy: float = 0.0
-    bright: int = 0            # 0 原始 / 1 提暗 / 2 压亮
-    show_old: bool = False
-    show_alt: bool = False
-    show_grid: bool = False
-    show_prev: bool = True     # 上一帧的线（灰色虚线）
+def _runs(mask: np.ndarray, x0: int, x1: int) -> list[tuple[int, int]]:
+    """mask 在 [x0, x1] 内为 True 的连续段 [(起, 止)]，止含。"""
+    seg = np.asarray(mask[x0 : x1 + 1], dtype=bool)
+    if not seg.any():
+        return []
+    d = np.diff(np.concatenate([[0], seg.view(np.int8), [0]]))
+    starts = np.flatnonzero(d == 1) + x0
+    ends = np.flatnonzero(d == -1) - 1 + x0
+    return list(zip(starts.tolist(), ends.tolist()))
 
 
 class StripeView(QWidget):
-    """主视图。依赖外层注入的 `doc` 与回调（设点后刷新、告警跳转等在窗口层做）。"""
+    """主视图。只认一个 ``doc``（`ImageDoc`）；改动了文档就发 ``doc_changed``。"""
 
     selection_changed = Signal()
-    doc_changed = Signal()          # 标注被改（刷新其他面板）
+    doc_changed = Signal()          # 标注被改（其他面板要刷新）
     col_moved = Signal(int)         # 当前列移动
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.doc: ImageDoc | None = None
         self.view = ViewState()
+        self.readonly = False       # 后台装载 / 保存期间：只能看，不能改
+        self.hint = ""              # 左上角的一行提示（窗口层设置）
         self.setMinimumSize(400, 300)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self._drag: dict = {}
         self._img_cache: dict[int, QImage] = {}
         self._thumb_cache: QImage | None = None
-        self._cursor_img: tuple[float, float] | None = None   # 光标处图像坐标
         self._zoom_inited = False
+        self._cursor_img: tuple[float, float] | None = None     # 光标处的图像坐标
 
     # ---- 数据绑定 ----
 
@@ -70,20 +69,15 @@ class StripeView(QWidget):
         self._img_cache.clear()
         self._thumb_cache = None
         self._zoom_inited = False
-        if doc is not None:
-            vcols = doc.st.valid_cols()
-            H, W = doc.img.shape
-            doc.view = self.view              # 共享同一个 ViewState 数据（StripeView.view 即 ViewState）
-            if vcols.size:
-                self.view.cx = float(np.clip(np.median(vcols), 0, W - 1))
-                self.view.cy = float(np.clip(np.median(doc.st.y[vcols]), 0, H - 1))
-            else:
-                self.view.cx, self.view.cy = W / 2, H / 2
-            if self.isVisible():
-                self.fit()                    # 换图后重置为"整图适配"，避免沿用上一张的缩放
+        if doc is not None and self.width() > 100 and self.height() > 100:
+            self.fit()                           # 已经有尺寸就先适配；否则等第一次绘制
         self.update()
 
-    # ---- 坐标变换 ----
+    def set_hint(self, text: str) -> None:
+        self.hint = text
+        self.update()
+
+    # ---- 坐标变换（约定见 geometry.py：标注坐标 = 像素下标；显示时 +0.5 到像素中心）----
 
     def fit_zoom(self) -> float:
         if self.doc is None:
@@ -94,45 +88,34 @@ class StripeView(QWidget):
     def zoom(self) -> float:
         return max(self.view.zoom, 1e-6)
 
-    def widget_to_img(self, px: float, py: float) -> tuple[float, float]:
-        w2 = self.width() / 2
-        h2 = self.height() / 2
-        return (self.view.cx + (px - w2) / self.zoom(),
-                self.view.cy + (py - h2) / self.zoom())
+    def cont_to_widget(self, xc: float, yc: float) -> tuple[float, float]:
+        """图像连续坐标 → 控件坐标。画图像本身、选区边线用这个。"""
+        z = self.zoom()
+        return (self.width() / 2 + (xc - self.view.cx) * z,
+                self.height() / 2 + (yc - self.view.cy) * z)
+
+    def widget_to_cont(self, px: float, py: float) -> tuple[float, float]:
+        z = self.zoom()
+        return (self.view.cx + (px - self.width() / 2) / z,
+                self.view.cy + (py - self.height() / 2) / z)
 
     def img_to_widget(self, x: float, y: float) -> tuple[float, float]:
-        w2 = self.width() / 2
-        h2 = self.height() / 2
-        return (w2 + (x - self.view.cx) * self.zoom(),
-                h2 + (y - self.view.cy) * self.zoom())
+        """标注坐标（像素下标）→ 控件坐标，落在该像素的正中。画标注线、控制点用这个。"""
+        return self.cont_to_widget(x + 0.5, y + 0.5)
+
+    def widget_to_img(self, px: float, py: float) -> tuple[float, float]:
+        """控件坐标 → 标注坐标。鼠标操作得到的是列号 / 行号。"""
+        xc, yc = self.widget_to_cont(px, py)
+        return xc - 0.5, yc - 0.5
 
     # ---- 缩放 / 平移 ----
 
-    def zoom_at(self, px: float, py: float, factor: float) -> None:
-        """以控件坐标 (px, py) 为锚缩放 factor 倍。"""
-        col, row = self.widget_to_img(px, py)
-        z_old = self.zoom()
-        z_new = float(np.clip(z_old * factor, max(self.fit_zoom(), 1e-6), ZOOM_MAX))
-        if abs(z_new - z_old) < 1e-9:
-            return
-        self.view.cx, self.view.cy = anchored_center(
-            self.view.cx, self.view.cy, col, row, z_old, z_new)
-        self.view.zoom = z_new
-        self.update()
-
-    def pan(self, dx_cols: float, dy_rows: float) -> None:
-        self.view.cx += dx_cols
-        self.view.cy += dy_rows
-        self._clamp_view()
-        self.update()
-
     def _clamp_view(self) -> None:
-        """视图中心不跑出图像（最多留半个视口的余量），避免"图丢了"。"""
+        """视图中心不跑出图像（最多留半个视口的余量）。"""
         if self.doc is None:
             return
         H, W = self.doc.img.shape
-        hw = self.width() / 2 / self.zoom()
-        hh = self.height() / 2 / self.zoom()
+        hw, hh = self.width() / 2 / self.zoom(), self.height() / 2 / self.zoom()
         self.view.cx = float(np.clip(self.view.cx, min(0.0, W / 2), max(float(W), W - hw)))
         self.view.cy = float(np.clip(self.view.cy, min(0.0, H / 2), max(float(H), H - hh)))
 
@@ -141,39 +124,63 @@ class StripeView(QWidget):
         if self.doc is not None:
             H, W = self.doc.img.shape
             self.view.cx, self.view.cy = W / 2, H / 2
+        self.view.at_fit = True
+        self._zoom_inited = True
         self.update()
 
-    def refresh_fit(self) -> None:
-        """首次真尺寸或窗口尺寸变化：还在"适配"档（或更小）就重算缩放，保证整图可见。"""
-        if self.doc is None or self.width() <= 0 or self.height() <= 0:
+    def zoom_at(self, px: float, py: float, factor: float) -> None:
+        """以控件坐标 (px, py) 为锚缩放 factor 倍：锚点底下的图像点不动。"""
+        if self.doc is None:
             return
-        fit = self.fit_zoom()
-        if not self._zoom_inited or self.view.zoom < fit:
-            self.view.zoom = max(fit, 1e-6)
-            self._zoom_inited = True
-            self._clamp_view()
-            self.update()
-
-    def resizeEvent(self, e):  # noqa: N802
-        super().resizeEvent(e)
-        self._zoom_inited = False
-        self.refresh_fit()
-
-    def showEvent(self, e):  # noqa: N802
-        super().showEvent(e)
-        self.fit()
-
-    def set_zoom_preset(self, z: float) -> None:
-        if self._cursor_img is None:
-            cx, cy = self.view.cx, self.view.cy
-        else:
-            cx, cy = self._cursor_img
+        xc, yc = self.widget_to_cont(px, py)
         z_old = self.zoom()
-        z_new = float(np.clip(z, max(self.fit_zoom(), 1e-6), ZOOM_MAX))
-        self.view.cx, self.view.cy = anchored_center(self.view.cx, self.view.cy, cx, cy, z_old, z_new)
+        z_new = clamp_zoom(z_old * factor, self.fit_zoom())
+        if abs(z_new - z_old) < 1e-9:
+            return
+        self.view.cx, self.view.cy = anchored_center(
+            self.view.cx, self.view.cy, xc, yc, z_old, z_new)
         self.view.zoom = z_new
+        self.view.at_fit = False
         self._clamp_view()
         self.update()
+
+    def set_zoom(self, z: float) -> None:
+        """按给定的倍率缩放，锚点是光标所在处（没有光标就是视图中心）。"""
+        z_old = self.zoom()
+        z_new = clamp_zoom(z, self.fit_zoom())
+        if abs(z_new - z_old) < 1e-9:
+            return
+        if self._cursor_img is not None:
+            xc, yc = self._cursor_img[0] + 0.5, self._cursor_img[1] + 0.5
+        else:
+            xc, yc = self.view.cx, self.view.cy
+        self.view.cx, self.view.cy = anchored_center(
+            self.view.cx, self.view.cy, xc, yc, z_old, z_new)
+        self.view.zoom = z_new
+        self.view.at_fit = False
+        self._clamp_view()
+        self.update()
+
+    def pan(self, dx_cols: float, dy_rows: float) -> None:
+        self.view.cx += dx_cols
+        self.view.cy += dy_rows
+        self.view.at_fit = False
+        self._clamp_view()
+        self.update()
+
+    def jump_to(self, col: float, row: float) -> None:
+        """把视图中心移到标注坐标 (col, row) 所在像素的中心。"""
+        self.view.cx, self.view.cy = float(col) + 0.5, float(row) + 0.5
+        self.view.at_fit = False
+        self._clamp_view()
+        self.update()
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        if self.doc is not None and self.view.at_fit:
+            self.fit()
+        else:
+            self._clamp_view()
 
     # ---- 事件 ----
 
@@ -184,74 +191,77 @@ class StripeView(QWidget):
     def mousePressEvent(self, e) -> None:  # noqa: N802
         if self.doc is None:
             return
-        col, row = self.widget_to_img(e.position().x(), e.position().y())
+        self.setFocus()
+        px, py = e.position().x(), e.position().y()
+        col, row = self.widget_to_img(px, py)
         col = int(np.clip(round(col), 0, self.doc.W - 1))
         ctrl = bool(e.modifiers() & Qt.ControlModifier)
         shift = bool(e.modifiers() & Qt.ShiftModifier)
-        self.setFocus()
+
+        if e.button() == Qt.MiddleButton:
+            if self.doc.selection is not None and not self.readonly:
+                self._drag = {"kind": "span", "y0": row, "span_dy": 0.0}
+            else:
+                self._drag = {"kind": "pan", "last": (px, py)}
+            return
+        if self.readonly:
+            return                                     # 后台在忙：只许平移、缩放
         if e.button() == Qt.LeftButton:
             if ctrl:
                 near = self._pinned_near(col)
                 if near is not None:
                     self._drag = {"kind": "point", "x": near, "last_row": row}
                 else:
-                    v = self.doc.snap_value(col, row) if shift else row
-                    self.doc.set_point(col, v)
+                    self.doc.set_point(col, self.doc.snap_value(col, row) if shift else row)
                     self.doc_changed.emit()
                     self._drag = {"kind": "point_new", "x": col, "last_row": row}
             else:
                 self.doc.cur_col = col
                 self.col_moved.emit(col)
-                self._drag = {"kind": "select", "x0": col}
-        elif e.button() == Qt.MiddleButton:
-            if self.doc.selection is not None:
-                self._drag = {"kind": "span", "y0": row, "span_dy": 0.0}
-            else:
-                self._drag = {"kind": "pan", "last": (e.position().x(), e.position().y())}
+                self._drag = {"kind": "select", "x0": col, "x0_px": px, "moved": False,
+                              "before": self.doc.selection}
         elif e.button() == Qt.RightButton:
             if ctrl:
                 self._drag = {"kind": "restore", "last_col": col, "pushed": False}
-                self._restore_paint(col, col)
+                self._paint(restore_invalid, col, col)
             else:
                 near = self._pinned_near(col)
                 if near is not None:
-                    from ..core.edit import delete_point
-
                     delete_point(self.doc.st, near)
                     self.doc.dirty = True
                     self.doc_changed.emit()
-                    self._drag = {}
                 else:
-                    self._drag = {"kind": "invalid", "last_col": col, "pushed": False, "first": None}
-                    self._invalid_paint(col, col)
+                    self._drag = {"kind": "invalid", "last_col": col, "first": None}
+                    self._paint(_mark_invalid, col, col)
         self.update()
 
     def mouseMoveEvent(self, e) -> None:  # noqa: N802
         if self.doc is None:
             return
-        col, row = self.widget_to_img(e.position().x(), e.position().y())
+        px, py = e.position().x(), e.position().y()
+        col, row = self.widget_to_img(px, py)
         self._cursor_img = (col, row)
         col_i = int(np.clip(round(col), 0, self.doc.W - 1))
         kind = self._drag.get("kind")
         if kind == "select":
-            a, b = sorted((int(self._drag["x0"]), col_i))
-            self.doc.selection = (a, b)
-            self.selection_changed.emit()
+            d = self._drag
+            if not d["moved"] and abs(px - d["x0_px"]) >= DRAG_MIN_PX:
+                d["moved"] = True
+            if d["moved"]:
+                self.doc.selection = tuple(sorted((int(d["x0"]), col_i)))
+                self.selection_changed.emit()
         elif kind == "pan":
             lx, ly = self._drag["last"]
-            self.view.cx -= (e.position().x() - lx) / self.zoom()
-            self.view.cy -= (e.position().y() - ly) / self.zoom()
-            self._drag["last"] = (e.position().x(), e.position().y())
+            self.pan((lx - px) / self.zoom(), (ly - py) / self.zoom())
+            self._drag["last"] = (px, py)
         elif kind == "span":
             dy = row - self._drag["y0"]
             if e.modifiers() & Qt.ShiftModifier:
-                dy = round(dy * 5) / 5
+                dy = round(dy * 5) / 5               # 0.2 px 步进
             self._drag["span_dy"] = dy
         elif kind == "point":
             dy = row - self._drag["last_row"]
             if dy:
-                from ..core.edit import drag_point
-
                 drag_point(self.doc.st, self._drag["x"], float(np.clip(dy, -50, 50)))
                 self.doc.dirty = True
                 self._drag["last_row"] = row
@@ -264,36 +274,32 @@ class StripeView(QWidget):
                 self.doc.dirty = True
                 self._drag["last_row"] = row
                 self.doc_changed.emit()
-        elif kind == "invalid":
+        elif kind in ("invalid", "restore"):
             if col_i != self._drag["last_col"]:
-                self._invalid_paint(self._drag["last_col"], col_i)
+                self._paint(_mark_invalid if kind == "invalid" else restore_invalid,
+                            self._drag["last_col"], col_i)
                 self._drag["last_col"] = col_i
                 self.doc_changed.emit()
-        elif kind == "restore":
-            if col_i != self._drag["last_col"]:
-                self._restore_paint(self._drag["last_col"], col_i)
-                self._drag["last_col"] = col_i
-                self.doc_changed.emit()
-        else:
-            if col_i != self.doc.cur_col:
-                self.doc.cur_col = col_i
-                self.col_moved.emit(col_i)
+        elif col_i != self.doc.cur_col:
+            self.doc.cur_col = col_i
+            self.col_moved.emit(col_i)
         self.update()
 
     def mouseReleaseEvent(self, e) -> None:  # noqa: N802
         kind = self._drag.get("kind")
-        if kind == "span":
-            dy = float(self._drag.get("span_dy", 0.0))
-            if dy and self.doc is not None and self.doc.selection is not None:
-                self.doc.shift_sel(dy)
-                self.doc_changed.emit()
-        elif kind == "select":
-            # 单击（没拖动）时 drag 里只留 x0：选区保持不变
-            pass
+        if self.doc is not None:
+            if kind == "span":
+                dy = float(self._drag.get("span_dy", 0.0))
+                if dy and self.doc.selection is not None:
+                    self.doc.shift_sel(dy)
+                    self.doc_changed.emit()
+            elif kind == "select" and not self._drag["moved"]:
+                self.doc.selection = self._drag["before"]   # 单击不改变选区
+                self.selection_changed.emit()
         self._drag = {}
         self.update()
 
-    def keyPressEvent(self, e):  # noqa: N802
+    def keyPressEvent(self, e) -> None:  # noqa: N802
         step = max(40.0, 400.0 / self.zoom())
         key = e.key()
         if key == Qt.Key_Left:
@@ -304,42 +310,34 @@ class StripeView(QWidget):
             self.pan(0, -step)
         elif key == Qt.Key_Down:
             self.pan(0, step)
+        elif key == Qt.Key_0:
+            self.fit()
         else:
             e.ignore()
             return
         e.accept()
 
-    # ---- 无效/恢复刷（一次撤销；增量合并到同一掩码）----
+    # ---- 右键刷无效 / 恢复：一次拖动只占一步撤销 ----
 
-    def _invalid_paint(self, c0: int, c1: int) -> None:
+    def _paint(self, fn, c0: int, c1: int) -> None:
         st = self.doc.st
         m = np.zeros(self.doc.W, dtype=bool)
         m[min(c0, c1):max(c0, c1) + 1] = True
-        if not self._drag.get("pushed"):
-            st.push_undo()
-            self._drag["pushed"] = True
-            self._drag["first"] = m.copy()
+        if self._drag["kind"] == "invalid":
+            if self._drag["first"] is None:
+                st.push_undo()
+                self._drag["first"] = m.copy()
+            else:
+                m &= ~self._drag["first"] & np.isfinite(st.y)
+                if not m.any():
+                    return
+                self._drag["first"] |= m
+            _mark_invalid(st, m)
         else:
-            m &= ~self._drag["first"] & np.isfinite(st.y)
-            if not m.any():
-                return
-            self._drag["first"] = self._drag["first"] | m
-        st.y_prev[m] = st.y[m]
-        st.y[m] = np.nan
-        st.y_auto[m] = np.nan
-        st.src[m] = SRC_INVALID
-        st.pinned[m] = False
-        self.doc.dirty = True
-
-    def _restore_paint(self, c0: int, c1: int) -> None:
-        from ..core.edit import restore_invalid
-
-        m = np.zeros(self.doc.W, dtype=bool)
-        m[min(c0, c1):max(c0, c1) + 1] = True
-        if not self._drag.get("pushed"):
-            self.doc.st.push_undo()
-            self._drag["pushed"] = True
-        restore_invalid(self.doc.st, m)
+            if not self._drag.get("pushed"):
+                st.push_undo()
+                self._drag["pushed"] = True
+            restore_invalid(st, m)
         self.doc.dirty = True
 
     def _pinned_near(self, col: int) -> int | None:
@@ -351,156 +349,151 @@ class StripeView(QWidget):
 
     # ---- 绘制 ----
 
-    def _thumb(self) -> QImage:
-        """整图缩略图（固定 320 宽），概览面板用；按图缓存。"""
-        if self._thumb_cache is None and self.doc is not None:
-            img = self.doc.img
-            h, w = img.shape
-            th = QImage(img.data, w, h, w, QImage.Format_Grayscale8).copy()
-            tw = min(320, w)
-            self._thumb_cache = th.scaled(tw, max(1, int(round(th.height() * tw / w))),
-                                          Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        return self._thumb_cache
-
     def _qimage(self) -> QImage:
+        """当前亮度显示模式下的整幅图（按模式缓存）。"""
         mode = self.view.bright
         if mode not in self._img_cache:
-            img = self.doc.img
-            if mode == 1:
-                lut = np.clip((np.arange(256) / 255.0) ** 0.5 * 255, 0, 255).astype(np.uint8)
-                img = lut[img]
-            elif mode == 2:
-                lut = np.clip((np.arange(256) / 255.0) ** 1.8 * 255, 0, 255).astype(np.uint8)
-                img = lut[img]
+            img = self.doc.img if mode == 0 else _LUT[mode][self.doc.img]
             h, w = img.shape
-            q = QImage(img.data, w, h, w, QImage.Format_Grayscale8)
-            self._img_cache[mode] = q.copy()
+            self._img_cache[mode] = QImage(img.data, w, h, w, QImage.Format_Grayscale8).copy()
         return self._img_cache[mode]
 
-    def paintEvent(self, e):  # noqa: N802
+    def thumb(self) -> QImage:
+        """整图缩略图（宽 320），概览面板用；每张图只算一次。"""
+        if self._thumb_cache is None and self.doc is not None:
+            q = self._qimage()
+            tw = min(320, q.width())
+            th = max(1, round(q.height() * tw / q.width()))
+            self._thumb_cache = q.scaled(tw, th, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        return self._thumb_cache
+
+    def set_brightness(self, mode: int) -> None:
+        self.view.bright = int(mode) % 3
+        self._img_cache.clear()
+        self._thumb_cache = None
+        self.update()
+
+    def paintEvent(self, e) -> None:  # noqa: N802
         p = QPainter(self)
         p.fillRect(self.rect(), QColor(theme.BG))
-        if self.doc is None:
+        doc = self.doc
+        if doc is None:
             p.end()
             return
-        doc, v = self.doc, self.view
+        if not self._zoom_inited:
+            self.fit()
+        v = self.view
         z = self.zoom()
         W, H = doc.W, doc.H
-        if not self._zoom_inited and self.width() > 100:      # 首次真实尺寸：适配
-            v.zoom = min(max(self.fit_zoom() * 1.5, self.fit_zoom()), ZOOM_MAX)
-            self._zoom_inited = True
+        ix0, iy0, ix1, iy1 = visible_rect(v, self.width(), self.height())
 
-        # 图像：只画视口可见的源矩形（放大后省掉大量无用的缩放绘制）
-        qimg = self._qimage()
-        cx0, cy0 = self.widget_to_img(0.0, 0.0)
-        cx1, cy1 = self.widget_to_img(float(self.width()), float(self.height()))
-        sx0 = int(np.clip(np.floor(cx0), 0, W))
-        sy0 = int(np.clip(np.floor(cy0), 0, H))
-        sx1 = int(np.clip(np.ceil(cx1), 0, W))
-        sy1 = int(np.clip(np.ceil(cy1), 0, H))
-        p.save()
-        p.setRenderHint(QPainter.SmoothPixmapTransform, False)
+        # ---- 图像：只画视口里可见的那一块，按倍率缩放到对应的目标矩形 ----
+        sx0, sy0 = max(0, int(np.floor(ix0))), max(0, int(np.floor(iy0)))
+        sx1, sy1 = min(W, int(np.ceil(ix1))), min(H, int(np.ceil(iy1)))
         if sx1 > sx0 and sy1 > sy0:
-            dx, dy = self.img_to_widget(float(sx0), float(sy0))
-            p.drawImage(QPointF(dx, dy), qimg, QRectF(float(sx0), float(sy0),
-                                                       float(sx1 - sx0), float(sy1 - sy0)))
-        p.restore()
+            tx0, ty0 = self.cont_to_widget(float(sx0), float(sy0))
+            tx1, ty1 = self.cont_to_widget(float(sx1), float(sy1))
+            p.setRenderHint(QPainter.SmoothPixmapTransform, z < 1.0)
+            p.drawImage(QRectF(tx0, ty0, tx1 - tx0, ty1 - ty0), self._qimage(),
+                        QRectF(float(sx0), float(sy0), float(sx1 - sx0), float(sy1 - sy0)))
 
-        def wpt(x: float, y: float) -> QPointF:
-            return QPointF(*self.img_to_widget(x, y))
+        p.setRenderHint(QPainter.Antialiasing, True)
 
-        # 网格（放大时）
-        if v.show_grid and z >= 6:
-            p.setPen(QPen(QColor(theme.GRID), 1))
-            x0 = int(np.floor(v.cx - self.width() / 2 / z))
-            for gx in range(x0 - x0 % 10, x0 + int(self.width() / z) + 10, 10):
-                pt = wpt(gx, 0)
-                p.drawLine(pt, QPointF(pt.x(), self.height()))
-            y0 = int(np.floor(v.cy - self.height() / 2 / z))
-            for gy in range(y0 - y0 % 10, y0 + int(self.height() / z) + 10, 10):
-                pt = wpt(0, gy)
-                p.drawLine(QPointF(0, pt.y()), QPointF(self.width(), pt.y()))
+        # ---- 顶部刻度：无效段（红）、告警列（琥珀）。列 a..b 占连续坐标 [a, b+1) ----
+        xa, _ = self.widget_to_img(0.0, 0.0)
+        xb, _ = self.widget_to_img(float(self.width()), 0.0)
+        vx0, vx1 = max(0, int(np.floor(xa)) - 1), min(W - 1, int(np.ceil(xb)) + 1)
 
-        # 无效段：顶部红条；告警：琥珀点
-        am = doc.alerts_mask()
-        bad_c = QColor(theme.BAD)
-        alr_c = QColor(theme.ALERT)
-        for x in range(max(0, int(v.cx - self.width() / 2 / z) - 1),
-                       min(W, int(v.cx + self.width() / 2 / z) + 2)):
-            px, py_top = self.img_to_widget(x, 0)
-            if doc.st.src[x] == SRC_INVALID:
-                p.fillRect(int(px), 0, max(1, int(z)), 4, bad_c)
-            if am[x]:
-                p.fillRect(int(px), 6, max(1, int(z)), 3, alr_c)
+        def span_rect(a: int, b: int, y0: float, h: float) -> QRectF:
+            x0, _ = self.cont_to_widget(float(a), 0.0)
+            x1, _ = self.cont_to_widget(float(b) + 1.0, 0.0)
+            return QRectF(x0, y0, x1 - x0, h)
 
-        # 选区（半透明蓝）
+        for a, b in _runs(doc.st.src == SRC_INVALID, vx0, vx1):
+            p.fillRect(span_rect(a, b, 0.0, 4.0), QColor(theme.BAD))
+        for a, b in _runs(doc.alerts_mask(), vx0, vx1):
+            p.fillRect(span_rect(a, b, 6.0, 3.0), QColor(theme.ALERT))
+
+        # ---- 选区：列 sa..sb，占连续坐标 [sa, sb+1) ----
         if doc.selection is not None:
             sa, sb = doc.selection
-            x1, _ = self.img_to_widget(sa, 0)
-            x2, _ = self.img_to_widget(sb + 1, 0)
-            p.fillRect(int(min(x1, x2)), 0, abs(int(x2 - x1)), self.height(),
-                       QColor(0x26, 0x4f, 0x78, 70))
+            p.fillRect(span_rect(sa, sb, 0.0, float(self.height())), QColor(0x26, 0x4F, 0x78, 70))
             p.setPen(QPen(QColor(theme.SEL_FILL), 1))
-            for xx in (x1, x2):
-                p.drawLine(QPointF(xx, 0), QPointF(xx, self.height()))
+            r = span_rect(sa, sb, 0.0, float(self.height()))
+            p.drawLine(QPointF(r.left(), 0), QPointF(r.left(), self.height()))
+            p.drawLine(QPointF(r.right(), 0), QPointF(r.right(), self.height()))
 
-        # 参照 / 参考线
+        # ---- 参考线（默认都不显示）----
         if v.show_old and doc.old_y is not None:
-            self._draw_poly(p, doc.old_y, QColor(theme.OLD), 1, dash=True)
+            self._draw_poly(p, doc.old_y, QColor(theme.OLD), 1, dashed=True)
         if v.show_alt:
-            for name, col_hex in (("band", "#e0a050"), ("ridge", "#c060c0")):
-                arr = doc.alt_defs.get(name)
-                if arr is not None:
-                    self._draw_poly(p, arr, QColor(col_hex), 1)
-
-        # 当前线（span 拖动时画虚影）
-        ys = doc.st.y
-        if kind_span_dy := (self._drag.get("span_dy", 0.0) if self._drag.get("kind") == "span" else 0.0):
-            ys = ys.copy()
-            sel = np.zeros(doc.W, dtype=bool)
-            sel[doc.selection[0]:doc.selection[1] + 1] = True
-            ys[sel] += kind_span_dy
-        self._draw_poly(p, ys, QColor(theme.LINE), 2)
+            self._draw_poly(p, doc.alt_defs.get("band"), QColor(theme.BAND), 1)
+            self._draw_poly(p, doc.alt_defs.get("ridge"), QColor(theme.RIDGE), 1)
         if v.show_prev and doc.prev_y is not None:
-            self._draw_poly(p, doc.prev_y, QColor(theme.PREV), 1, dash=True)
+            self._draw_poly(p, doc.prev_y, QColor(theme.PREV), 1, dashed=True)
 
-        # 控制点
+        # ---- 当前标注线（拖动选区时画平移后的虚影）----
+        ys = doc.st.y
+        dy = self._drag.get("span_dy", 0.0) if self._drag.get("kind") == "span" else 0.0
+        if dy and doc.selection is not None:
+            ys = ys.copy()
+            ys[doc.selection[0]:doc.selection[1] + 1] += dy
+        self._draw_poly(p, ys, QColor(theme.LINE), 2)
+
+        # ---- 控制点 ----
         p.setPen(QPen(QColor(theme.PIN), 1))
         for x in np.flatnonzero(doc.st.pinned):
-            if not np.isfinite(doc.st.y[x]):
-                continue
-            px, py = self.img_to_widget(x, doc.st.y[x])
-            p.drawRect(int(px - 3), int(py - 3), 6, 6)
+            if np.isfinite(doc.st.y[x]):
+                px, py = self.img_to_widget(int(x), float(doc.st.y[x]))
+                p.drawEllipse(QPointF(px, py), 3.5, 3.5)
 
-        # 当前列竖线 + 角标
-        cx_px, _ = self.img_to_widget(doc.cur_col, 0)
+        # ---- 当前列竖线 ----
+        cx, _ = self.img_to_widget(doc.cur_col, 0)
         p.setPen(QPen(QColor(theme.CURSOR), 1))
-        p.drawLine(QPointF(cx_px, 0), QPointF(cx_px, self.height()))
+        p.drawLine(QPointF(cx, 0), QPointF(cx, self.height()))
 
-        p.setPen(QPen(QColor(theme.TEXT_DIM), 1))
+        # ---- 角标：只留一行 ----
         yv = doc.st.y[doc.cur_col]
-        pos = tr("view_pos", x=doc.cur_col,
-                 y=f"{yv:.2f}" if np.isfinite(yv) else "--", z=f"{z:.1f}")
-        p.drawText(8, self.height() - 8, pos)
-        if doc.status and doc.status != "saved":
+        p.setPen(QPen(QColor(theme.TEXT_DIM), 1))
+        p.drawText(8, self.height() - 8,
+                   f"x {doc.cur_col}   y {yv:.2f}   {z:.2f}x" if np.isfinite(yv)
+                   else f"x {doc.cur_col}   y --   {z:.2f}x")
+        if self.hint:
             p.setPen(QPen(QColor(theme.ALERT), 1))
-            p.drawText(8, 18, doc.status[:100])
+            p.drawText(8, 18, self.hint)
+        if self.readonly:
+            p.setPen(QPen(QColor(theme.TEXT_DIM), 1))
+            p.drawText(self.width() - 8, 18, tr("status_busy"))
         p.end()
 
-    def _draw_poly(self, p: QPainter, y: np.ndarray, color: QColor, width: int,
-                   dash: bool = False) -> None:
-        z = self.zoom()
-        x0 = max(0, int(self.view.cx - self.width() / 2 / z) - 1)
-        x1 = min(self.doc.W - 1, int(self.view.cx + self.width() / 2 / z) + 1)
-        pts = []
-        for x in range(x0, x1 + 1):
-            v = y[x]
-            if np.isfinite(v):
-                pts.append(QPointF(*self.img_to_widget(x, float(v))))
-        if len(pts) < 2:
+    def _draw_poly(self, p: QPainter, y: np.ndarray | None, color: QColor, width: int,
+                   dashed: bool = False) -> None:
+        if y is None:
             return
+        xa, _ = self.widget_to_img(0.0, 0.0)
+        xb, _ = self.widget_to_img(float(self.width()), 0.0)
+        x0 = max(0, int(np.floor(xa)) - 1)
+        x1 = min(self.doc.W - 1, int(np.ceil(xb)) + 1)
+        xs = np.arange(x0, x1 + 1, dtype=np.float64)
+        ys = np.asarray(y[x0:x1 + 1], dtype=np.float64)
+        ok = np.isfinite(ys)
+        if ok.sum() < 2:
+            return
+        z = self.zoom()
+        w2, h2 = self.width() / 2, self.height() / 2
+        pts = QPolygonF([QPointF(float(a), float(b)) for a, b in zip(
+            w2 + (xs[ok] + 0.5 - self.view.cx) * z, h2 + (ys[ok] + 0.5 - self.view.cy) * z)])
         pen = QPen(color, width)
-        if dash:
+        if dashed:
             pen.setStyle(Qt.DashLine)
         p.setPen(pen)
         p.drawPolyline(pts)
+
+
+def _mark_invalid(st, m: np.ndarray) -> None:
+    """把掩码 m 内的列标为无效（记住原值以便恢复）。"""
+    st.y_prev[m] = st.y[m]
+    st.y[m] = np.nan
+    st.y_auto[m] = np.nan
+    st.src[m] = SRC_INVALID
+    st.pinned[m] = False

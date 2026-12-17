@@ -7,15 +7,16 @@
       "images_dir": "../../../hegd/hegd/3-多噪声",
       "labels_dir": "3-多噪声",
       "meta_dir": "_meta",
-      "reference_dir": null,
-      "settings": {"definition": "midline", "annotator": "小李"},
-      "include": []
+    "reference_dir": "../../../hegd/hegd/3-多噪声",
+    "settings": {"definition": "midline", "annotator": "小李"},
+    "include": []
     }
 
 - 路径相对项目文件所在目录解析，能写相对就写相对——整个文件夹拷给别人或放
   共享盘，项目照样能打开。
 - 图像 ``images_dir/a/b/c.jpg`` -> 标注 ``labels_dir/a/b/c.txt``，
   元数据 ``meta_dir/a/b/c.json``。镜像目录结构，重名也不会串。
+- ``reference_dir`` 是只读的参照旧标注（同一种镜像映射），工具从不往那里写。
 - ``include`` 是文件名通配符（匹配文件名或相对路径），多人分工时每人一份
   项目文件、不同的 include 和不同的 labels_dir。
 """
@@ -39,10 +40,11 @@ class Project:
     images_dir: Path
     labels_dir: Path
     meta_dir: Path | None = None            # None -> labels_dir/_meta
-    reference_dir: Path | None = None       # 参照旧标注（可选）
+    reference_dir: Path | None = None       # 参照旧标注（可选，只读）
     settings: dict = field(default_factory=dict)
     include: list[str] = field(default_factory=list)
     base_dir: Path = Path(".")              # 项目文件所在目录（相对路径的基准）
+    path: Path | None = None                # 项目文件本身（新建尚未保存时为 None）
 
     def resolve(self, p: Path | str | None) -> Path | None:
         """相对路径 -> 相对 base_dir 的绝对路径；None 原样返回。"""
@@ -87,6 +89,7 @@ def load_project(path: str | Path) -> Project:
         settings=dict(data.get("settings") or {}),
         include=list(data.get("include") or []),
         base_dir=base,
+        path=path.resolve(),
     )
 
 
@@ -117,6 +120,7 @@ def save_project(proj: Project, path: str | Path) -> Path:
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    proj.path = path.resolve()
     return path
 
 

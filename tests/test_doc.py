@@ -1,155 +1,160 @@
-"""文档模型的操作测试（不碰 Qt）：装载、六个核心操作、保存路径、窄范围自动扩展。"""
+"""文档模型（不碰界面）：装载、六个核心操作、保存路径、标注范围的处理。"""
 
 import json
 from pathlib import Path
 
-import cv2
 import numpy as np
 
-from stripe_label.core.doc import ImageDoc, open_document
+from stripe_label.core.doc import SPAN_MARGIN, open_document
 from stripe_label.core.edit import SRC_INVALID, SRC_MANUAL
-from stripe_label.core.io import load_v2
-from stripe_label.core.project import Project, load_project, save_project, scan_images
+from stripe_label.core.io import load_v2, save_v2
+from stripe_label.core.project import (
+    Project, load_project, meta_path_for, save_project, scan_images,
+)
 
-from tests.test_core_labeling import _scene   # 复用合成场景（V 形条纹 + 辉光柱 + 暗段）
-
+from tests.helpers import make_project, synthetic_scene
 
 W, H = 800, 300
-
-
-def make_project(tmp_path: Path, n: int = 3) -> Project:
-    images = tmp_path / "images"
-    images.mkdir(parents=True, exist_ok=True)
-    for k in range(n):
-        g, _y, _x1, _x2 = _scene(h=H, w=W, seed=k)
-        cv2.imencode(".png", np.clip(g, 0, 255).astype(np.uint8))[1].tofile(
-            str(images / f"img_{k}.png"))
-    proj = Project(images_dir=images, labels_dir=tmp_path / "labels",
-                   meta_dir=tmp_path / "labels" / "_meta",
-                   settings={"definition": "midline", "annotator": "tester",
-                             "label_set": "gt_v2"},
-                   base_dir=tmp_path)
-    save_project(proj, tmp_path / "project.stripelabel.json")
-    return load_project(tmp_path / "project.stripelabel.json")
-
-
-def imgs_of(proj: Project) -> list[Path]:
-    return scan_images(proj)
+FULL = (SPAN_MARGIN, W - 1 - SPAN_MARGIN)
 
 
 def truth(seed: int = 0) -> np.ndarray:
-    _g, y_truth, _x1, _x2 = _scene(h=H, w=W, seed=seed)
-    return y_truth
+    return synthetic_scene(h=H, w=W, seed=seed)[1]
 
 
 def test_open_document_auto_init(tmp_path: Path) -> None:
     proj = make_project(tmp_path)
-    imgs = imgs_of(proj)
-    doc = open_document(proj, imgs[0], 0, imgs, annotator="tester")
+    imgs = scan_images(proj)
+    doc = open_document(proj, imgs[0], 0, imgs)
     assert doc.W == W and doc.H == H
     assert doc.st.valid_cols().size > W * 0.5
     assert doc.annotator == "tester"
-    ok = np.isfinite(doc.st.y) & np.isfinite(truth(0))
-    err = np.abs(doc.st.y[ok] - truth(0)[ok])
-    assert np.median(err) <= 0.5
+    ok = np.isfinite(doc.st.y) & np.isfinite(truth())
+    assert np.median(np.abs(doc.st.y[ok] - truth()[ok])) <= 0.5
+    assert doc.span == FULL and not doc.dirty
 
 
 def test_core_ops_and_save_paths(tmp_path: Path) -> None:
     proj = make_project(tmp_path)
-    imgs = imgs_of(proj)
+    imgs = scan_images(proj)
     doc = open_document(proj, imgs[0], 0, imgs)
     y0 = doc.st.y.copy()
 
-    # Ctrl+单击设点（manual，带锁）
-    doc.set_point(400, float(doc.st.y[400]) + 2.0)
+    doc.set_point(400, float(doc.st.y[400]) + 2.0)           # Ctrl+单击
     assert doc.st.pinned[400] and doc.st.src[400] == SRC_MANUAL
-    # 框选 + Delete → 无效
     doc.selection = (200, 260)
-    n = doc.delete_sel()
-    assert n == 61 and (doc.st.src[200:261] == SRC_INVALID).all()
-    # 撤销恢复
-    assert doc.st.undo()
+    assert doc.delete_sel() == 61                            # Delete
+    assert (doc.st.src[200:261] == SRC_INVALID).all()
+    assert doc.st.undo()                                     # Ctrl+Z
     assert np.allclose(doc.st.y[200:261], y0[200:261])
-    # Shift+F 重跟踪（种子列）
     doc.selection = (300, 360)
     doc.cur_col = 330
-    doc.st.y[330] = float(truth(0)[330])
-    assert doc.retrack_span()
-    # 保存：标注与图像严格同名 + 元数据在 meta_dir
+    doc.st.y[330] = float(truth()[330])
+    assert doc.retrack_span()                                # Shift+F
+    doc.selection = (100, 180)                               # F：先把线挪偏再重算
+    doc.shift_sel(4.0, taper=0)
+    assert doc.refit_span() > 40
+    seg = slice(110, 170)
+    assert np.median(np.abs(doc.st.y[seg] - truth()[seg])) <= 0.5
+
     lp = doc.save(reviewed=True)
-    assert lp == proj.labels_dir / "img_0.txt"
+    assert lp == proj.labels_dir / "img_0.txt"                # 与图像严格同名
     assert lp.stem == imgs[0].stem
-    meta = json.loads((proj.meta_dir_resolved() / "img_0.json").read_text(encoding="utf-8"))
+    assert doc.meta_file == meta_path_for(proj, imgs[0])
+    meta = json.loads(doc.meta_file.read_text(encoding="utf-8"))
     assert meta["reviewed"] is True and meta["annotator"] == "tester"
+    assert meta["span"] == list(FULL)                         # 记的是范围（意图）
 
 
-def test_narrow_span_auto_extend_for_unreviewed(tmp_path: Path) -> None:
+def test_full_width_file_with_undetected_ends_is_not_dirty_on_open(tmp_path: Path) -> None:
+    """全宽标注在图像两端可以没有条纹：首末有效列比范围窄，但打开时不能被当成
+    "窄标注"去扩展、变脏——否则每次切到这张图都会重写文件。"""
     proj = make_project(tmp_path)
-    imgs = imgs_of(proj)
-    # 先造一个"只标中间段"的窄标注（未复核）
-    doc0 = open_document(proj, imgs[0], 0, imgs)
-    doc0.st.y[:300] = np.nan
-    doc0.st.y[500:] = np.nan
-    doc0.save(reviewed=False)
+    imgs = scan_images(proj)
+    doc = open_document(proj, imgs[0], 0, imgs)
+    doc.st.y[:60] = np.nan
+    doc.st.y[700:] = np.nan
+    doc.span = FULL
+    doc.save(reviewed=False)
     _y, xa, xb = load_v2(proj.labels_dir / "img_0.txt", width=W)
-    assert xa == 300 and xb == 499                  # 保存的端点就是窄范围
-    # 重新打开：自动扩展到全宽
-    doc1 = open_document(proj, imgs[0], 0, imgs)
-    assert doc1.span == (6, W - 7)
-    assert doc1.dirty
-    assert doc1.st.valid_cols()[0] < 300
+    assert (xa, xb) == (60, 699)
+    again = open_document(proj, imgs[0], 0, imgs)
+    assert again.span == FULL and not again.dirty and again.status == "loaded"
 
 
-def test_reviewed_narrow_span_not_touched(tmp_path: Path) -> None:
+def _with_reference(proj: Project, tmp_path: Path) -> Project:
+    """给项目配一份参照旧标注：只在 [100, 599] 有值（模拟 hegd 原来的坡口段标注）。"""
+    ref = tmp_path / "ref"
+    ref.mkdir(exist_ok=True)
+    y = np.full(W, np.nan)
+    y[100:600] = truth()[100:600]
+    save_v2(ref / "img_0.txt", y)
+    return load_project(save_project(
+        Project(images_dir=proj.images_dir, labels_dir=proj.labels_dir, meta_dir=proj.meta_dir,
+                reference_dir=ref, settings=proj.settings, base_dir=proj.base_dir),
+        tmp_path / "with_ref.stripelabel.json"))
+
+
+def _save_legacy_narrow(proj: Project, imgs, reviewed: bool) -> None:
+    """造一个旧工具写的"只标坡口段"文件：端点与参照旧标注相同，元数据里没有 span。"""
+    doc = open_document(proj, imgs[0], 0, imgs)
+    doc.st.y[:100] = np.nan
+    doc.st.y[600:] = np.nan
+    doc.span = (100, 599)
+    doc.save(reviewed=reviewed)
+    mf = meta_path_for(proj, imgs[0])
+    meta = json.loads(mf.read_text(encoding="utf-8"))
+    meta.pop("span")                                          # 旧工具的元数据没有 span
+    mf.write_text(json.dumps(meta), encoding="utf-8")
+    assert load_v2(proj.labels_dir / "img_0.txt", width=W)[1:] == (100, 599)
+
+
+def test_legacy_groove_only_file_is_recognized(tmp_path: Path) -> None:
+    proj = _with_reference(make_project(tmp_path), tmp_path)
+    imgs = scan_images(proj)
+    _save_legacy_narrow(proj, imgs, reviewed=True)
+    doc = open_document(proj, imgs[0], 0, imgs)
+    assert doc.status == "narrow_span" and doc.span == (100, 599)   # 已复核：只提示
+    assert not doc.dirty
+    _save_legacy_narrow(proj, imgs, reviewed=False)
+    doc = open_document(proj, imgs[0], 0, imgs)
+    assert doc.span == FULL and doc.dirty                          # 未复核：自动扩展
+    assert doc.st.valid_cols()[0] < 100
+
+
+def test_without_reference_a_legacy_file_counts_as_full_width(tmp_path: Path) -> None:
+    """没有参照旧标注时无从判断是不是旧式窄文件：按全宽算，打开时不扩展、不变脏。"""
     proj = make_project(tmp_path)
-    imgs = imgs_of(proj)
-    doc0 = open_document(proj, imgs[0], 0, imgs)
-    doc0.st.y[:300] = np.nan
-    doc0.st.y[500:] = np.nan
-    doc0.save(reviewed=True)
-    doc1 = open_document(proj, imgs[0], 0, imgs)
-    assert doc1.span[0] == 300                      # 已复核的不动，提示手动扩展
-    assert not doc1.dirty
+    imgs = scan_images(proj)
+    doc = open_document(proj, imgs[0], 0, imgs)
+    doc.st.y[:100] = np.nan
+    doc.st.y[600:] = np.nan
+    doc.span = (100, 599)
+    doc.save(reviewed=False)
+    mf = meta_path_for(proj, imgs[0])
+    meta = json.loads(mf.read_text(encoding="utf-8"))
+    meta.pop("span")
+    mf.write_text(json.dumps(meta), encoding="utf-8")
+    again = open_document(proj, imgs[0], 0, imgs)
+    assert again.span == FULL and not again.dirty and again.status == "loaded"
 
 
-def test_copy_prev_and_extend(tmp_path: Path) -> None:
+def test_prev_labels_and_copy(tmp_path: Path) -> None:
     proj = make_project(tmp_path)
-    imgs = imgs_of(proj)
+    imgs = scan_images(proj)
     d0 = open_document(proj, imgs[0], 0, imgs)
     d0.save(reviewed=False)
     d1 = open_document(proj, imgs[1], 1, imgs)
-    assert d1.prev_y is None                        # prev 需要显式传入（窗口层负责）
-    py, _xa, _xb = load_v2(proj.labels_dir / "img_0.txt", width=W)
-    d1.prev_y = py
+    assert d1.prev_y is not None and d1.prev_y.shape == (W,)
     assert d1.copy_prev() is not None
-    # E 扩展：清成窄范围再扩展
-    d1.st.y[:400] = np.nan
-    d1.st.y[600:] = np.nan
-    d1.span = (400, 599)
-    assert d1.extend_span()
-    assert d1.span == (6, W - 7)
+    assert open_document(proj, imgs[1], 1, imgs, with_prev=False).prev_y is None
 
 
-def test_document_default_params() -> None:
-    d = ImageDoc.__dataclass_fields__
-    assert d["params"].default_factory()["taper"] == 20
-
-
-def test_save_keeps_zone_and_reviewed_state(tmp_path: Path) -> None:
-    """图像目录里的原标注（reference_dir）不会被保存写坏；复核状态跟着 save(reviewed=...) 走。"""
+def test_refresh_quality_skips_manual_columns(tmp_path: Path) -> None:
     proj = make_project(tmp_path)
-    imgs = imgs_of(proj)
-    ref_dir = tmp_path / "ref"
-    ref_dir.mkdir()
-    ref_txt = ref_dir / "img_0.txt"
-    ref_txt.write_text("0 0 1 0\n0 0 1 0\n", encoding="utf-8")
-    old = ref_txt.read_bytes()
-    proj.reference_dir = ref_dir
+    imgs = scan_images(proj)
     doc = open_document(proj, imgs[0], 0, imgs)
-    doc.save(reviewed=False)
-    assert ref_txt.read_bytes() == old
-    assert not doc.st.reviewed
-    doc.save(reviewed=True)
-    assert doc.st.reviewed
-    doc.save(reviewed=None)                    # None = 保持
-    assert doc.st.reviewed
+    assert doc.quality_nearby[doc.st.src == SRC_MANUAL].sum() == 0
+    x = int(np.flatnonzero(doc.quality_nearby)[0]) if doc.quality_nearby.any() else 150
+    doc.set_point(x, float(doc.st.y[x]))
+    assert not doc.quality_nearby[x]                            # 人工列不参与告警

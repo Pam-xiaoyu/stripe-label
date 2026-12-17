@@ -15,7 +15,8 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.signal import savgol_filter
 
-from .io import SRC_AUTO, SRC_INTERP, SRC_INVALID, SRC_MANUAL  # noqa: F401（re-export）
+# 来源编码常量定义在 io.py；在这里再导出一次，调用方统一从本模块取
+from .io import SRC_AUTO, SRC_INTERP, SRC_INVALID, SRC_MANUAL  # noqa: F401
 
 UNDO_CAP = 300
 #: 常数段告警的最短长度（列）。gt_v2 覆盖整条条纹后，两侧直线段本来就是平的，
