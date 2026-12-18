@@ -20,6 +20,10 @@ from typing import Callable
 from PySide6.QtCore import QThread, Signal
 
 
+class UserError(Exception):
+    """给用户看的错误：界面原样显示这句话，不带异常类名。"""
+
+
 class Task(QThread):
     """在工作线程里跑 ``fn``；成功发 ``done(结果)``，异常发 ``failed(信息)``。"""
 
@@ -36,6 +40,6 @@ class Task(QThread):
         try:
             result = self._fn(self.progress.emit) if self._with_progress else self._fn()
         except Exception as e:  # noqa: BLE001 —— 任何异常都变成信号，不让线程静默死掉
-            self.failed.emit(f"{type(e).__name__}: {e}")
+            self.failed.emit(str(e) if isinstance(e, UserError) else f"{type(e).__name__}: {e}")
             return
         self.done.emit(result)

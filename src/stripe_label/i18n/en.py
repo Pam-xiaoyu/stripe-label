@@ -73,11 +73,21 @@ TEXTS = {
     "status_output": "label file → {path}",
     "status_save_failed": "Save failed (edits are still in memory; Ctrl+S to retry): {err}",
     "status_load_failed": "Failed to load: {err}",
+    "status_empty_label": "no valid columns yet: Ctrl+click the correct position (or add 3 points and press I), then press space",
     "status_already_saved": "no unsaved changes",
     "hint_alert_at": "alert at column {x}: check it, then press space again to accept",
     "hint_auto_none": "no stripe found: Ctrl+click a point, select the span, Shift+F to retrack",
     "dlg_labels_path_label": "Labels go to this folder (mirrored, same name as images; may be a new folder):",
     "dlg_browse": "Browse…",
+    "dlg_ok": "OK",
+    "dlg_cancel": "Cancel",
+    "dlg_project_save_as": "Save project file as",
+    "btn_open_existing": "Open existing project",
+    "btn_new_project": "Save a new project",
+    "msg_project_exists": "This image folder already has a project file:\n{path}\n\nOpen it, or save a new project? (save new for a second annotator or a different label folder)",
+    "msg_project_overwrite": "A project file already exists. Overwrite it?\n{path}",
+    "msg_project_save_failed": "Could not write the project file:\n{path}\n\nReason: {err}\n\nChoose another location.",
+    "msg_auto_batch_canceled": "Batch auto-init canceled: {done} done, {skipped} skipped",
     # Guide
     "guide_body": (
         "<h3>Per-image loop: look → fix → space</h3>"

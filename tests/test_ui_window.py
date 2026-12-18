@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 
+import cv2
 import numpy as np
 import pytest
 
@@ -16,7 +17,7 @@ from stripe_label.core.project import load_project, scan_images
 from stripe_label.i18n import LANGUAGES, tr
 from stripe_label.ui.app import MainWindow
 
-from tests.helpers import make_project
+from tests.helpers import make_project, stripe_scene
 
 
 def wait_idle(win: MainWindow, timeout: float = 20.0) -> bool:
@@ -35,6 +36,7 @@ def wait_idle(win: MainWindow, timeout: float = 20.0) -> bool:
 @pytest.fixture()
 def win(tmp_path, qapp):
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
+    settings.setValue("language", "zh_CN")          # 起始语言固定，不依赖系统语言
     w = MainWindow(project=make_project(tmp_path), settings=settings)
     assert wait_idle(w)
     yield w
@@ -274,3 +276,93 @@ def test_bottom_overview_side_by_side(win: MainWindow):
     assert win.overview.height() == 168 and win.overview.width() >= 800
     assert win.view.height() > win.overview.height() * 3
     assert win.files.height() >= 100 and win.profile.height() >= 80
+
+
+# ---- 批量自动初值 ----
+
+
+def test_batch_progress_counts_images(win: MainWindow, monkeypatch):
+    """进度对话框的量程是图片总数、进度是已处理的张数——必须是同一个单位。"""
+    from PySide6.QtWidgets import QProgressDialog
+
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+    seen = {"maximum": None, "values": []}
+    orig = type(win)._run
+
+    def spy(self, fn, on_done, on_failed=None, with_progress=False):
+        task = orig(self, fn, on_done, on_failed, with_progress)
+        seen["maximum"] = [d.maximum() for d in QApplication.topLevelWidgets()
+                           if isinstance(d, QProgressDialog)]
+        task.progress.connect(seen["values"].append)
+        return task
+
+    monkeypatch.setattr(type(win), "_run", spy)
+    win.batch_auto_dialog()
+    assert wait_idle(win, timeout=60)
+    assert seen["maximum"] == [3]
+    assert seen["values"] == [1, 2, 3]
+
+
+def test_batch_auto_reports_progress_and_honors_cancel(tmp_path):
+    from stripe_label.ui.app import _batch_auto
+
+    proj = make_project(tmp_path, n=4)
+    images = scan_images(proj)
+    ticks = []
+    done, skipped = _batch_auto(proj, images, -1, ticks.append, lambda: False)
+    assert ticks == [1, 2, 3, 4] and (done, skipped) == (4, 0)
+
+    ticks = []
+    done, skipped = _batch_auto(proj, images, -1, ticks.append, lambda: len(ticks) >= 2)   # 两张后取消
+    assert ticks == [1, 2] and done + skipped == 2
+
+
+def _pump_until_idle(app, win, timeout=20.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.processEvents()
+        if not win.busy and not win._tasks:
+            return True
+        time.sleep(0.005)
+    return False
+
+
+@pytest.fixture()
+def dim_win(tmp_path, qapp):
+    """两张偏暗的图：默认参数下自动初值一条线都没有。"""
+    proj = make_project(tmp_path, n=2)
+    for k, p in enumerate(scan_images(proj)):
+        g, _t = stripe_scene(h=300, w=800, amp=90.0, seed=k)
+        cv2.imencode(".png", g.astype(np.uint8))[1].tofile(str(p))
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    settings.setValue("language", "zh_CN")
+    w = MainWindow(project=proj, settings=settings)
+    assert wait_idle(w)
+    assert w.doc.st.valid_cols().size == 0
+    yield w
+    w.close()
+    w.settings.clear()
+
+
+@pytest.mark.parametrize("lang", ["zh_CN", "en"])
+def test_space_on_empty_label_explains_what_to_do(dim_win, lang):
+    from stripe_label.i18n import set_language
+
+    set_language(lang)
+    try:
+        dim_win.accept_and_next()
+        assert _pump_until_idle(QApplication.instance(), dim_win)
+        assert dim_win.doc.index == 0 and dim_win.lbl_path.text() == tr("status_empty_label")
+        assert "Error" not in dim_win.lbl_path.text()              # 不显示原始异常
+    finally:
+        set_language("zh_CN")
+
+
+def test_definition_change_is_written_to_the_project_file(win: MainWindow):
+    win.def_combo.setCurrentText("band")
+    data = json.loads(win.project.path.read_text(encoding="utf-8"))
+    assert data["settings"]["definition"] == "band"
+    assert load_project(win.project.path).settings["definition"] == "band"
+    win.def_combo.setCurrentText("midline")
+    assert json.loads(win.project.path.read_text(encoding="utf-8"))["settings"]["definition"] == "midline"

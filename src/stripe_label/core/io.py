@@ -27,6 +27,10 @@ SRC_INTERP = 3
 SRC_NAMES = {"invalid": SRC_INVALID, "auto": SRC_AUTO, "manual": SRC_MANUAL, "interp": SRC_INTERP}
 
 
+class EmptyLabelError(ValueError):
+    """整张图没有一个有效列，保存不了。"""
+
+
 def meta_path(txt_path: str | Path) -> Path:
     """默认元数据路径：``<标注目录>/x.txt`` -> 上一级 ``_meta/x.json``。
 
@@ -128,7 +132,7 @@ def save_v2(
     y = np.asarray(y, dtype=np.float64)
     valid = np.isfinite(y)
     if not valid.any():
-        raise ValueError("没有有效列，拒绝保存")
+        raise EmptyLabelError("没有有效列，拒绝保存")
     cols = np.flatnonzero(valid)
     x1, x2 = int(cols[0]), int(cols[-1])
     toks = ["-1" if not v_ok else f"{float(v):.2f}" for v, v_ok in zip(y, valid)]

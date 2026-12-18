@@ -73,11 +73,21 @@ TEXTS = {
     "status_output": "标注文件 → {path}",
     "status_save_failed": "保存失败（改动还在内存里，按 Ctrl+S 重试）：{err}",
     "status_load_failed": "装载失败：{err}",
+    "status_empty_label": "这张图还没有任何有效列：在正确位置 Ctrl+单击 设点（或点 3 个后按 I 连线），再按空格",
     "status_already_saved": "没有未保存的改动",
     "hint_alert_at": "列 {x} 有告警：看一眼，再按一次空格接受",
     "hint_auto_none": "没有找到条纹：Ctrl+单击 设点，框选后 Shift+F 重新跟踪",
     "dlg_labels_path_label": "标注保存到这个文件夹（与图像同名镜像；可以是不存在的新文件夹）：",
     "dlg_browse": "浏览…",
+    "dlg_ok": "确定",
+    "dlg_cancel": "取消",
+    "dlg_project_save_as": "项目文件另存为",
+    "btn_open_existing": "打开已有项目",
+    "btn_new_project": "另存新项目",
+    "msg_project_exists": "这个图像文件夹已经有项目文件：\n{path}\n\n打开它，还是另存一个新项目？（多人分工、换标注目录时另存）",
+    "msg_project_overwrite": "项目文件已存在，覆盖它？\n{path}",
+    "msg_project_save_failed": "项目文件写不进去：\n{path}\n\n原因：{err}\n\n请另选一个位置保存。",
+    "msg_auto_batch_canceled": "批量自动初值已取消：完成 {done} 张，跳过 {skipped} 张",
     # 指南（长文本）
     "guide_body": (
         "<h3>每张图的循环：看 → 修 → 空格</h3>"

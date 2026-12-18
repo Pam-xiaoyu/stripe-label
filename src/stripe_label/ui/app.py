@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,7 @@ from .. import __version__
 from ..core import io as lio
 from ..core.doc import ImageDoc, open_document
 from ..core.project import (
-    Project, label_path_for, load_project, meta_path_for, scan_images,
+    Project, label_path_for, load_project, meta_path_for, save_project, scan_images,
 )
 from ..i18n import LANGUAGES, set_language, tr
 from . import theme
@@ -35,7 +36,7 @@ from .files_panel import FilesPanel
 from .overview import OverviewPanel
 from .profile import ProfilePanel
 from .view import StripeView
-from .tasks import Task
+from .tasks import Task, UserError
 
 
 class MainWindow(DocActions, QMainWindow):
@@ -323,7 +324,10 @@ class MainWindow(DocActions, QMainWindow):
 
         def work():
             if need_save:
-                prev.save(reviewed=True if review_current else None)
+                try:
+                    prev.save(reviewed=True if review_current else None)
+                except lio.EmptyLabelError as e:      # 一个有效列都没有：告诉人怎么办
+                    raise UserError(tr("status_empty_label")) from e
             return open_document(project, images[idx], idx, images,
                                  definition=definition, annotator=annotator)
 
@@ -449,29 +453,47 @@ class MainWindow(DocActions, QMainWindow):
         self.def_combo.blockSignals(False)
         self.switch_to(start_index if start_index is not None else self._first_pending())
 
+    def save_project_file(self) -> None:
+        """把项目设置写回项目文件（中心定义等）。写不进去只在主视图提示，不打断标注。"""
+        if self.project is None or self.project.path is None:
+            return
+        try:
+            save_project(self.project, self.project.path)
+        except OSError as e:
+            self.view.set_hint(tr("status_save_failed", err=str(e)))
+
     def batch_auto_dialog(self) -> None:
         """批量自动初值：给所有未复核的图重算（当前打开的这张跳过，避免和内存里的冲突）。"""
         if self.project is None or self.busy:
             return
         project, images, skip = self.project, self.images, self.index
-        dlg = QProgressDialog(tr("msg_auto_batch_title"), "Cancel", 0, len(images), self)
+        dlg = QProgressDialog(tr("msg_auto_batch_title"), tr("dlg_cancel"), 0, len(images), self)
         dlg.setWindowModality(Qt.WindowModal)
+        dlg.setAutoClose(False)               # 收尾统一放在 finished / failed 里
+        dlg.setAutoReset(False)
+        stop = threading.Event()              # 取消标志：工作线程只读它，不碰任何控件
+        dlg.canceled.connect(stop.set)
         result: dict = {}
 
         def work(progress) -> tuple[int, int]:
-            return _batch_auto(project, images, skip, progress, lambda: dlg.wasCanceled())
+            return _batch_auto(project, images, skip, progress, stop.is_set)
+
+        def close_dlg() -> None:
+            dlg.reset()
+            dlg.hide()
+            dlg.deleteLater()
 
         def finished() -> None:
-            dlg.reset()
+            close_dlg()
             done, skipped = result.get("r", (0, 0))
             self._codes = self._compute_codes()
             self._meta_cache.clear()
             self.files.set_data([p.name for p in self.images], list(self._codes), self.index)
-            QMessageBox.information(self, tr("msg_auto_batch_title"),
-                                    tr("msg_auto_batch_done", done=done, skipped=skipped))
+            key = "msg_auto_batch_canceled" if stop.is_set() else "msg_auto_batch_done"
+            QMessageBox.information(self, tr("msg_auto_batch_title"), tr(key, done=done, skipped=skipped))
 
         def failed(message: str) -> None:
-            dlg.reset()
+            close_dlg()
             QMessageBox.warning(self, tr("msg_auto_batch_title"), message)
 
         def got(value) -> None:
@@ -479,7 +501,7 @@ class MainWindow(DocActions, QMainWindow):
             finished()
 
         task = self._run(work, got, on_failed=failed, with_progress=True)
-        task.progress.connect(dlg.setValue)
+        task.progress.connect(dlg.setValue)   # 进度 = 已处理的图片数，量程 = 图片总数
         dlg.setValue(0)
 
     # ---------- 刷新 ----------
@@ -555,7 +577,9 @@ class MainWindow(DocActions, QMainWindow):
 
 
 def _batch_auto(project: Project, images: list[Path], skip: int, progress, should_stop) -> tuple[int, int]:
-    """工作线程里跑：给未复核的图重算自动初值并保存。返回 (完成数, 跳过数)。"""
+    """工作线程里跑：给未复核的图重算自动初值并保存。返回 (完成数, 跳过数)。
+
+    ``progress`` 每处理一张图收到已处理的张数（1..N，含跳过的）；``should_stop`` 为真就停。"""
     done = skipped = 0
     for i, p in enumerate(images):
         if should_stop():
@@ -572,5 +596,5 @@ def _batch_auto(project: Project, images: list[Path], skip: int, progress, shoul
                 done += 1
             except (ValueError, OSError):
                 skipped += 1                # 个别坏图跳过，不拖垮整批
-        progress(int((i + 1) * 1000 / max(1, len(images))))
+        progress(i + 1)                       # 已处理的图片数（含跳过的）
     return done, skipped

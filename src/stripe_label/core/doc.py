@@ -15,6 +15,7 @@ import numpy as np
 from . import io as lio
 from .autoinit import track
 from .defs import fit_at, fit_many, prep_derivs
+from .. import __version__
 from .params import AutoInitParams
 from .edit import (
     SRC_AUTO,
@@ -306,7 +307,7 @@ class ImageDoc:
         want_reviewed = bool(self.st.reviewed if reviewed is None else reviewed)
         save_meta(self.label_file, self.meta_file, self.st.src, self.st.pinned, self.st.defn,
                   reviewed=want_reviewed,
-                  extra={"annotator": self.annotator,
+                  extra={"annotator": self.annotator, "tool_version": __version__,
                          "span": [int(self.span[0]), int(self.span[1])]})
         self.st.reviewed = want_reviewed
         self.st.dirty = False

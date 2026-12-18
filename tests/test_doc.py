@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+import stripe_label
 from stripe_label.core.doc import SPAN_MARGIN, open_document
 from stripe_label.core.edit import SRC_INVALID, SRC_MANUAL
 from stripe_label.core.io import load_v2, save_v2
@@ -63,6 +64,7 @@ def test_core_ops_and_save_paths(tmp_path: Path) -> None:
     assert doc.meta_file == meta_path_for(proj, imgs[0])
     meta = json.loads(doc.meta_file.read_text(encoding="utf-8"))
     assert meta["reviewed"] is True and meta["annotator"] == "tester"
+    assert meta["tool_version"] == stripe_label.__version__      # 哪个版本的工具写的
     assert meta["span"] == list(FULL)                         # 记的是范围（意图）
 
 

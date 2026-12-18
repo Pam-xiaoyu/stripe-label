@@ -175,6 +175,7 @@ class DocActions:
             return
         self.doc.st.defn = defn
         self.project.settings["definition"] = defn
+        self.save_project_file()
         self.doc.dirty = True
         self.doc.refresh_quality()
         self._after_edit()
