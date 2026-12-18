@@ -118,6 +118,7 @@ def test_unwritable_project_warns_at_open(tmp_path: Path, qapp, monkeypatch, low
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[-1]) or QMessageBox.Ok))
     monkeypatch.setattr(appmod, "_process_is_low_integrity", lambda: low)
     settings = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    settings.setValue("language", "zh_CN")                             # 窗口语言不跟随系统
     win = MainWindow(project=proj, settings=settings)
     assert _wait_idle(win)
     assert len(warnings) == 1

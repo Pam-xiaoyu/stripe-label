@@ -21,10 +21,16 @@ import pytest  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def _reset_language():
-    """每个测试结束都把界面语言复位成中文：命令行子命令会把语言切成英文，不能让后面的测试继承。"""
-    from stripe_label.i18n import set_language
+def _reset_language(monkeypatch):
+    """测试里的界面一律中文，和运行机器无关：主窗口启动时会跟随系统语言（CI 是英文系统），
+    命令行子命令又会把语言切成英文。这里把"系统语言"钉成中文，并在每个测试前后复位。"""
+    from PySide6.QtCore import QLocale
 
+    from stripe_label.i18n import set_language
+    from stripe_label.ui import app as app_module
+
+    monkeypatch.setattr(app_module.QLocale, "system",
+                        staticmethod(lambda: QLocale(QLocale.Chinese, QLocale.China)))
     set_language("zh_CN")
     yield
     set_language("zh_CN")
