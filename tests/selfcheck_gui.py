@@ -1,16 +1,18 @@
 """真实窗口平台下的自检（不是 pytest 用例，手动跑）：
 
-    .venv\\Scripts\\python.exe -X utf8 tests\\selfcheck_gui.py [--real-labels]
+    python tests/selfcheck_gui.py --images 图像文件夹
+        [--labels 标注文件夹 --meta 元数据文件夹] [--reference 参照旧标注文件夹]
 
 在**标注副本**上启动真实界面（窗口会真的弹出来），用 Qt 的输入模拟去点文件列表、
 滚轮缩放、Ctrl+单击、Ctrl+Z、空格，量界面线程最长一次卡了多久，并存几张截图。
+``--labels`` 给了就先把标注复制一份、只在副本上操作；不给就从空标注开始（每张图走自动初值）。
 
 产物在 ``.pytest-out/selfcheck/``：``summary.json``、``*.png``。
-``--real-labels`` 只把标注副本换成真实的 labels_v2（会真的保存，一般不要用）。
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import sys
@@ -28,10 +30,7 @@ from PySide6.QtCore import QPoint, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
-IMAGES = Path(r"D:\data\hegd\hegd\3-多噪声")
-REAL_LABELS = Path(r"D:\data\lsc\artifacts\labels_v2")
 OUT = ROOT / ".pytest-out" / "selfcheck"
-TARGETS = [10, 60, 100, 200, 300, 348, 0, 30, 410, 5]   # 已复核的、未复核的、最慢的都有
 
 
 class Heartbeat:
@@ -87,33 +86,43 @@ def click_item(win, idx: int) -> float:
     raise RuntimeError(f"列表里没有第 {idx} 张")
 
 
+def parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="stripe-label 真实窗口自检")
+    ap.add_argument("--images", required=True, type=Path, help="图像文件夹")
+    ap.add_argument("--labels", type=Path, default=None, help="已有的标注文件夹（会复制一份，只在副本上操作）")
+    ap.add_argument("--meta", type=Path, default=None, help="与 --labels 配套的元数据文件夹")
+    ap.add_argument("--reference", type=Path, default=None, help="参照旧标注文件夹（只读）")
+    ap.add_argument("--annotator", default="selfcheck")
+    return ap.parse_args()
+
+
 def main() -> int:
-    real = "--real-labels" in sys.argv
+    args = parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.png"):
         old.unlink()
     work = Path(tempfile.mkdtemp(prefix="run_", dir=OUT))
-    if real:
-        labels, meta = REAL_LABELS / "3-多噪声", REAL_LABELS / "_meta"
+    labels, meta = work / "labels", work / "labels" / "_meta"
+    if args.labels is not None:
+        shutil.copytree(args.labels, labels)
+        if args.meta is not None:
+            shutil.copytree(args.meta, meta)
     else:
-        shutil.copytree(REAL_LABELS / "3-多噪声", work / "labels" / "3-多噪声")
-        shutil.copytree(REAL_LABELS / "_meta", work / "labels" / "_meta")
-        labels, meta = work / "labels" / "3-多噪声", work / "labels" / "_meta"
+        labels.mkdir(parents=True)
 
     from stripe_label.core.project import Project, load_project, save_project
     from stripe_label.ui.app import MainWindow
 
     pf = work / "selfcheck.stripelabel.json"
-    save_project(Project(images_dir=IMAGES, labels_dir=labels, meta_dir=meta,
-                         reference_dir=IMAGES,
-                         settings={"definition": "midline", "annotator": "selfcheck", "label_set": "gt_v2"},
+    save_project(Project(images_dir=args.images, labels_dir=labels, meta_dir=meta,
+                         reference_dir=args.reference,
+                         settings={"definition": "midline", "annotator": args.annotator},
                          base_dir=work), pf)
 
     app = QApplication([])
     QMessageBox.information = staticmethod(lambda *a, **k: QMessageBox.Ok)
     QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.Ok)
-    win = MainWindow(project=load_project(pf), settings=QSettings(str(work / "s.ini"), QSettings.IniFormat),
-                     start_index=60)
+    win = MainWindow(project=load_project(pf), settings=QSettings(str(work / "s.ini"), QSettings.IniFormat))
     win.resize(1600, 1000)
     win.show()
     if not wait_idle(win):
@@ -123,10 +132,12 @@ def main() -> int:
     hb.start()
     pump(app, 200)
 
-    report = {"targets": [], "zoom_levels": [], "overview": []}
+    n = len(win.images)
+    targets = sorted({int(i) for i in np.linspace(0, n - 1, min(10, n))})   # 均匀抽 10 张
+    report = {"images": n, "targets": [], "zoom_levels": [], "overview": []}
 
     # ---- 1. 点击文件列表切图 ----
-    for idx in TARGETS:
+    for idx in targets:
         hb.reset()
         handler = click_item(win, idx)
         ok = wait_idle(win)
@@ -167,14 +178,25 @@ def main() -> int:
         print(f"缩略图 {tag}: 缩略图宽 {w_thumb}，方框 {row['rect']}，在缩略图内 {inside}")
         return row
 
-    win.switch_to(10)                     # 一张已复核的图
-    wait_idle(win)
+    # 找一张有有效列的图做缩放与编辑检查
+    for idx in targets:
+        win.switch_to(idx)
+        wait_idle(win)
+        pump(app, 100)
+        if win.doc.st.valid_cols().size > 0:
+            break
+    else:
+        print("抽样的图都没有有效列，跳过缩放与编辑检查")
+        win.close()
+        shutil.rmtree(work, ignore_errors=True)
+        return 1
     pump(app, 100)
     doc = win.doc
     v = win.view
     v.setFocus()
     center = QPoint(v.width() // 2, v.height() // 2)
-    col0 = int(np.clip(np.median(doc.st.valid_cols()), 0, doc.W - 1))
+    vcols = doc.st.valid_cols()
+    col0 = int(np.clip(np.median(vcols), 0, doc.W - 1))
 
     # 整图状态最容易出问题：主视图的长宽比和图像不同，"可见范围"比图像还大
     win.resize(1900, 950)                 # 宽窗口
@@ -215,13 +237,9 @@ def main() -> int:
     print(f"缩略图拖动：主视图中心列 {cx0:.0f} -> {v.view.cx:.0f}")
 
     # ---- 3. 真实键盘 / 鼠标编辑：Ctrl+单击设点 → Ctrl+Z 撤销 ----
-    win.switch_to(61)
-    wait_idle(win)
-    pump(app, 100)
-    doc = win.doc
     v.fit()
     pump(app, 100)
-    x = 300
+    x = int(vcols[len(vcols) // 5])
     y = float(doc.st.y[x])
     pos = QPoint(*(int(round(c)) for c in v.img_to_widget(x, y + 2.0)))
     n_pin = int(doc.st.pinned.sum())
@@ -256,8 +274,7 @@ def main() -> int:
     worst = max(t["max_ui_stall_ms"] for t in report["targets"])
     print(f"\n切图时界面最长一次卡顿：{worst:.0f} ms；关窗口 {report['close_stall_ms']:.0f} ms")
     print(f"截图与 summary.json 在 {OUT}")
-    if not real:
-        shutil.rmtree(work, ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True)
     return 0
 
 

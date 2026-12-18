@@ -1,0 +1,4 @@
+# 统一换行：仓库里一律 LF，检出也一律 LF（Windows / Linux / CI 三边一致）
+* text=auto eol=lf
+*.png binary
+*.jpg binary

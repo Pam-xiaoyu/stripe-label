@@ -122,12 +122,12 @@ def _y_with_invalid(w: int = 60) -> np.ndarray:
 
 def test_v2_roundtrip(tmp_path: Path) -> None:
     y = _y_with_invalid()
-    p = tmp_path / "3-多噪声" / "a.txt"
-    x1, x2 = lio.save_v2(p, y, comment={"label_set": "gt_v2", "def": "midline"})
+    p = tmp_path / "seq_a" / "a.txt"
+    x1, x2 = lio.save_v2(p, y, comment={"label_set": "set_a", "def": "midline"})
     assert (x1, x2) == (10, 39)
     text = p.read_text(encoding="utf-8")
     lines = text.splitlines()
-    assert lines[2].startswith("# label_set: gt_v2")
+    assert lines[2].startswith("# label_set: set_a")
     assert "-1" in lines[0]
     assert "50.12" in lines[0].split()                  # 两位小数格式
     y2, a, b = lio.load_v2(p, width=60)

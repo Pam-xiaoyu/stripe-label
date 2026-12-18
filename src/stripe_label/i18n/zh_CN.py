@@ -17,7 +17,7 @@ TEXTS = {
     "lbl_language": "语言",
     # 文件面板
     "files_title": "文件 {done}/{total}",
-    "files_all_reviewed": "—— 全部已复核：可以切换标注集了（提醒助手）",
+    "files_all_reviewed": "—— 全部已复核",
     "files_all": "全部",
     "files_pending": "未复核",
     "files_done": "已复核",
@@ -48,7 +48,7 @@ TEXTS = {
     "hint_interpolated": "已按控制点连线",
     "hint_need_points": "控制点少于 2 个",
     "hint_auto": "自动初值（{mode}）",
-    "hint_auto_oldgt": "没检测到条纹：沿用的是旧标注的线（比条纹中心偏上约 3–4 px），必须逐段校正后再接受",
+    "hint_auto_oldgt": "没检测到条纹：现在显示的是参照旧标注的线，必须逐段校正后再接受",
     "hint_loaded": "已加载已保存标注",
     # 对话框
     "dlg_open_folder_title": "选择图像文件夹",
@@ -80,7 +80,7 @@ TEXTS = {
     # 指南（长文本）
     "guide_body": (
         "<h3>每张图的循环：看 → 修 → 空格</h3>"
-        "<p>标注范围是<b>整条条纹</b>（两边直线段也算）；条纹被弧光完全淹没的列标无效、不参与评测。</p>"
+        "<p>标注范围是<b>整条条纹</b>（两边的直线段也算）；被弧光或飞溅盖住、看不出中心的列标为无效。</p>"
         "<p><b>① 看（10 秒）</b>：主视图里从左到右扫一遍，绿线是不是贴着白色亮带的正中间（滚轮缩放，方向键平移）。</p>"
         "<p><b>② 修——六个核心操作</b>：</p>"
         "<table>"

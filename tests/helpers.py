@@ -40,7 +40,6 @@ def make_project(tmp_path: Path, n: int = 3, h: int = 300, w: int = 800) -> Proj
         cv2.imencode(".png", g.astype(np.uint8))[1].tofile(str(images / f"img_{k}.png"))
     proj = Project(images_dir=images, labels_dir=tmp_path / "labels",
                    meta_dir=tmp_path / "labels" / "_meta",
-                   settings={"definition": "midline", "annotator": "tester",
-                             "label_set": "gt_v2"},
+                   settings={"definition": "midline", "annotator": "tester"},
                    base_dir=tmp_path)
     return load_project(save_project(proj, tmp_path / "project.stripelabel.json"))

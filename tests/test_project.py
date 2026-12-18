@@ -1,4 +1,4 @@
-"""项目文件与路径映射；公共样例标注 fixture（研究仓库 lsc 各持一份相同文件，
+"""项目文件与路径映射；公共样例标注 fixture（下游读取方的仓库里各放一份相同文件，
 两边都解析它——格式走样时至少一边会红）。"""
 
 from pathlib import Path
@@ -27,8 +27,8 @@ W_SAMPLE = 32
 
 
 def test_reference_dir_is_never_written(tmp_path: Path) -> None:
-    """参照旧标注就放在图像目录里（hegd 就是这样）：工具保存只写 labels_dir。"""
-    images = tmp_path / "3-多噪声"
+    """参照旧标注就放在图像目录里（图像和旧标注同名的常见布局）：工具保存只写 labels_dir。"""
+    images = tmp_path / "seq_a"
     images.mkdir()
     g, _y, _a, _b = synthetic_scene(seed=0)
     cv2.imencode(".png", g.astype(np.uint8))[1].tofile(str(images / "a.png"))
@@ -101,7 +101,7 @@ def json_project(root: Path) -> str:
         "labels_dir": "labels",
         "meta_dir": None,
         "reference_dir": None,
-        "settings": {"definition": "midline", "annotator": "小李"},
+        "settings": {"definition": "midline", "annotator": "张三"},
         "include": [],
     }, ensure_ascii=False)
 

@@ -292,15 +292,14 @@ class ImageDoc:
         """
         from .io import save_meta, save_v2
 
-        label_set = "gt_v2"
-        if self.project is not None:
-            label_set = self.project.settings.get("label_set", "gt_v2")
-        comment = {
-            "label_set": label_set,
+        # label_set 只在项目里显式配置了才写（标注集的名字因项目而异）
+        label_set = None if self.project is None else self.project.settings.get("label_set")
+        comment = {"label_set": label_set} if label_set else {}
+        comment.update({
             "def": self.st.defn,
             "annotator": self.annotator,
             "source_image": self.name,
-        }
+        })
         save_v2(self.label_file, self.st.y, comment=comment)
         want_reviewed = bool(self.st.reviewed if reviewed is None else reviewed)
         save_meta(self.label_file, self.meta_file, self.st.src, self.st.pinned, self.st.defn,

@@ -4,12 +4,12 @@
 
     {
       "version": 1,
-      "images_dir": "../../../hegd/hegd/3-多噪声",
-      "labels_dir": "3-多噪声",
+      "images_dir": "../datasets/demo/images",
+      "labels_dir": "../datasets/demo_labels",
       "meta_dir": "_meta",
-    "reference_dir": "../../../hegd/hegd/3-多噪声",
-    "settings": {"definition": "midline", "annotator": "小李"},
-    "include": []
+      "reference_dir": "../datasets/demo/old_labels",
+      "settings": {"definition": "midline", "annotator": "张三"},
+      "include": []
     }
 
 - 路径相对项目文件所在目录解析，能写相对就写相对——整个文件夹拷给别人或放
@@ -17,6 +17,8 @@
 - 图像 ``images_dir/a/b/c.jpg`` -> 标注 ``labels_dir/a/b/c.txt``，
   元数据 ``meta_dir/a/b/c.json``。镜像目录结构，重名也不会串。
 - ``reference_dir`` 是只读的参照旧标注（同一种镜像映射），工具从不往那里写。
+- ``settings``：`definition`（中心定义）、`annotator`（标注人）、可选的 `label_set`
+  （写进标注文件注释的名字）和 `auto_init`（自动初值参数，见 `params.py`）。
 - ``include`` 是文件名通配符（匹配文件名或相对路径），多人分工时每人一份
   项目文件、不同的 include 和不同的 labels_dir。
 """

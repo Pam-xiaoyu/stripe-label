@@ -4,9 +4,23 @@ version = "0.1.0"
 description = "Semi-automatic laser-stripe centerline annotation tool (auto init + fine manual correction)"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "stripe-label contributors" }]
 keywords = ["laser stripe", "centerline", "annotation", "labeling", "structured light"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: X11 Applications :: Qt",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Image Processing",
+]
 dependencies = [
     "numpy>=1.24",
     "opencv-python-headless>=4.8",
@@ -37,7 +51,3 @@ target-version = "py310"
 [tool.ruff.lint]
 # F：未使用的导入 / 变量、未定义名字；E9：语法错误；E7：明显的表达式写法问题
 select = ["F", "E9", "E7"]
-
-[[tool.uv.index]]
-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
-default = true

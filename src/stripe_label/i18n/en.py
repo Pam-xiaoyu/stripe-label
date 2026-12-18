@@ -17,7 +17,7 @@ TEXTS = {
     "lbl_language": "Language",
     # Files panel
     "files_title": "Files {done}/{total}",
-    "files_all_reviewed": "— all reviewed: time to switch the label set (tell the assistant)",
+    "files_all_reviewed": "— all reviewed",
     "files_all": "All",
     "files_pending": "Pending",
     "files_done": "Reviewed",
@@ -48,7 +48,7 @@ TEXTS = {
     "hint_interpolated": "interpolated through control points",
     "hint_need_points": "fewer than 2 control points",
     "hint_auto": "auto init ({mode})",
-    "hint_auto_oldgt": "no stripe detected: this is the OLD label line (≈3–4 px above the true center) — correct every span before accepting",
+    "hint_auto_oldgt": "no stripe detected: this is the OLD reference label — correct every span before accepting",
     "hint_loaded": "loaded saved labels",
     # Dialogs
     "dlg_open_folder_title": "Choose image folder",
@@ -81,7 +81,7 @@ TEXTS = {
     "guide_body": (
         "<h3>Per-image loop: look → fix → space</h3>"
         "<p>The labeling span is the <b>whole stripe</b> (both straight sections too); "
-        "columns fully buried by arc light are marked invalid and excluded from evaluation.</p>"
+        "columns buried by arc light or spatter are marked invalid.</p>"
         "<p><b>① Look (10s)</b>: sweep the main view left to right — is the green line centered "
         "in the bright stripe? (wheel zooms, arrow keys pan)</p>"
         "<p><b>② Fix — six core operations</b>:</p>"

@@ -13,3 +13,6 @@ dist/
 pytest-of-*/
 tmp*/
 .pytest-out/
+
+# 本机专用的 uv 配置（镜像源等），不入库
+uv.toml

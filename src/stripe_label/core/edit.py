@@ -1,4 +1,4 @@
-"""标注状态与全部编辑操作（`docs/标注重标实施方案.md` §5.2、§5.4）。
+"""标注状态与全部编辑操作。
 
 纯函数/纯状态，不碰界面、不读图像——图像相关的操作（重算、重跟踪、换定义）
 由调用方先算好值，再经 `apply_auto_values` 写入。
@@ -19,7 +19,7 @@ from scipy.signal import savgol_filter
 from .io import SRC_AUTO, SRC_INTERP, SRC_INVALID, SRC_MANUAL  # noqa: F401
 
 UNDO_CAP = 300
-#: 常数段告警的最短长度（列）。gt_v2 覆盖整条条纹后，两侧直线段本来就是平的，
+#: 常数段告警的最短长度（列）。全宽标注时两侧的直线段本来就是平的，
 #: 阈值放宽避免把"货真价实的直线段"当告警；真正要抓的是拐角被画成横穿线。
 CONST_RUN_MIN = 150
 
@@ -244,7 +244,7 @@ def line_fill(st: LabelState, cols: np.ndarray) -> bool:
 
 
 def set_invalid(st: LabelState, cols: np.ndarray) -> int:
-    """把选区内的列标为无效（评测不计）。返回置无效的列数。"""
+    """把选区内的列标为无效（这些列不写入有效范围）。返回置无效的列数。"""
     m = cols & np.isfinite(st.y)
     if not m.any():
         return 0
@@ -323,7 +323,7 @@ def alerts(
     spread: np.ndarray | None = None,
     spread_thresh: float = 1.5,
 ) -> np.ndarray:
-    """告警列（bool [W]）：这几类正是旧标注出过的错。只提示，不拦保存。
+    """告警列（bool [W]）：标得可疑、值得看一眼的列。只提示，不拦保存。
 
     ① 相邻有效列跳变 > 3 px；② ≥30 列的常数段（auto/interp 列）；
     ③ auto 且近旁有更亮结构；④ auto 且三种定义差 > 1.5 px。

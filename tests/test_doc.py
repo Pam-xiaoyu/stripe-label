@@ -83,7 +83,7 @@ def test_full_width_file_with_undetected_ends_is_not_dirty_on_open(tmp_path: Pat
 
 
 def _with_reference(proj: Project, tmp_path: Path) -> Project:
-    """给项目配一份参照旧标注：只在 [100, 599] 有值（模拟 hegd 原来的坡口段标注）。"""
+    """给项目配一份参照旧标注：只在 [100, 599] 有值（模拟只标了一段的旧文件）。"""
     ref = tmp_path / "ref"
     ref.mkdir(exist_ok=True)
     y = np.full(W, np.nan)
@@ -96,7 +96,7 @@ def _with_reference(proj: Project, tmp_path: Path) -> Project:
 
 
 def _save_legacy_narrow(proj: Project, imgs, reviewed: bool) -> None:
-    """造一个旧工具写的"只标坡口段"文件：端点与参照旧标注相同，元数据里没有 span。"""
+    """造一个只标了一段的旧式文件：端点与参照旧标注相同，元数据里没有 span。"""
     doc = open_document(proj, imgs[0], 0, imgs)
     doc.st.y[:100] = np.nan
     doc.st.y[600:] = np.nan
@@ -109,7 +109,7 @@ def _save_legacy_narrow(proj: Project, imgs, reviewed: bool) -> None:
     assert load_v2(proj.labels_dir / "img_0.txt", width=W)[1:] == (100, 599)
 
 
-def test_legacy_groove_only_file_is_recognized(tmp_path: Path) -> None:
+def test_legacy_narrow_file_is_recognized(tmp_path: Path) -> None:
     proj = _with_reference(make_project(tmp_path), tmp_path)
     imgs = scan_images(proj)
     _save_legacy_narrow(proj, imgs, reviewed=True)
