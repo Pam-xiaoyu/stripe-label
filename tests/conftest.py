@@ -20,6 +20,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _reset_language():
+    """每个测试结束都把界面语言复位成中文：命令行子命令会把语言切成英文，不能让后面的测试继承。"""
+    from stripe_label.i18n import set_language
+
+    set_language("zh_CN")
+    yield
+    set_language("zh_CN")
+
+
 @pytest.fixture(scope="session")
 def qapp():
     """整个测试会话共用一个 QApplication（QWidget 必须在它之后构造）。"""

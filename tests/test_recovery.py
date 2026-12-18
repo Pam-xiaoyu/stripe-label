@@ -13,7 +13,7 @@ from stripe_label.core import io as lio
 from stripe_label.core import recovery as rec
 from stripe_label.core.doc import ImageDoc, open_document
 from stripe_label.core.project import Project, dir_writable, load_project, save_project, scan_images
-from stripe_label.i18n import tr
+from stripe_label.i18n import set_language, tr
 from stripe_label.ui import app as appmod
 from stripe_label.ui.app import MainWindow
 
@@ -112,6 +112,7 @@ def test_window_offers_recovery_and_restores(tmp_path: Path, qapp, monkeypatch) 
 
 @pytest.mark.parametrize("low, word", [(False, "只读"), (True, "setintegritylevel")])
 def test_unwritable_project_warns_at_open(tmp_path: Path, qapp, monkeypatch, low: bool, word: str) -> None:
+    set_language("zh_CN")                                                  # 断言的是中文提示
     proj, _blocker = _blocked_project(tmp_path)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[-1]) or QMessageBox.Ok))
