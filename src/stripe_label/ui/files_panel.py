@@ -64,7 +64,7 @@ class FilesPanel(QWidget):
         lay.addWidget(self.listw, 1)
 
         self.legend = QLabel("")
-        self.legend.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 8pt;")
+        self.legend.setStyleSheet(f"color: {theme.TEXT_DIM}; font-size: 8pt; padding-left: 4px;")
         lay.addWidget(self.legend)
         self.retranslate()
 
