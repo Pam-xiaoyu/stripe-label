@@ -11,6 +11,8 @@ import math
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Mapping
 
+from ..i18n import tr
+
 #: "无检测"状态每列停留的代价。候选的代价低于它才会被选中；对比度恰好等于
 #: ``min_contrast`` 的亮带，候选代价正好也是它。
 NO_DETECTION_COST = 0.3
@@ -42,26 +44,26 @@ class AutoInitParams:
 
     @classmethod
     def from_settings(cls, settings: Mapping[str, Any] | None) -> AutoInitParams:
-        """从项目设置的 ``auto_init`` 读；没写就是缺省值。写错键名、越界都抛 ``ValueError``。"""
+        """从项目设置的 ``auto_init`` 读；没写就是缺省值。写错键名、越界都抛 ``ValueError``（文案跟界面语言）。"""
         data = (settings or {}).get("auto_init")
         if data is None:
             return cls()
         if not isinstance(data, Mapping):
-            raise ValueError("auto_init 必须是一个对象（键值对）")
+            raise ValueError(tr("err_aip_object"))
         names = [f.name for f in fields(cls)]
         unknown = sorted(str(k) for k in data if k not in names)
         if unknown:
-            raise ValueError(f"auto_init 里有不认识的参数 {unknown}；可以设的是 {names}")
+            raise ValueError(tr("err_aip_unknown", unknown=unknown, allowed=names))
         kw: dict[str, Any] = {}
         for name in names:
             if name not in data:
                 continue
             v = data[name]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-                raise ValueError(f"auto_init.{name} 必须是有限数字，现在是 {v!r}")
+                raise ValueError(tr("err_aip_number", name=name, value=repr(v)))
             if name.endswith("radius"):
                 if float(v) != int(v):
-                    raise ValueError(f"auto_init.{name} 是行数，必须是整数，现在是 {v!r}")
+                    raise ValueError(tr("err_aip_integer", name=name, value=repr(v)))
                 kw[name] = int(v)
             else:
                 kw[name] = float(v)
@@ -71,17 +73,17 @@ class AutoInitParams:
 
     def validate(self) -> None:
         if self.min_contrast <= 0:
-            raise ValueError("auto_init.min_contrast 必须大于 0")
+            raise ValueError(tr("err_aip_positive", name="min_contrast"))
         if self.prominence <= 0:
-            raise ValueError("auto_init.prominence 必须大于 0")
+            raise ValueError(tr("err_aip_positive", name="prominence"))
         if not 0 < self.wide_fwhm < self.max_fwhm:
-            raise ValueError("auto_init 需要 0 < wide_fwhm < max_fwhm")
+            raise ValueError(tr("err_aip_wide_lt_max"))
         if not 0 <= self.thin_fwhm < self.wide_fwhm:
-            raise ValueError("auto_init 需要 0 ≤ thin_fwhm < wide_fwhm（thin_fwhm 设 0 表示不惩罚细带）")
+            raise ValueError(tr("err_aip_thin_lt_wide"))
         if self.fit_radius < 4 or self.refit_radius < 2:
-            raise ValueError("auto_init.fit_radius 至少 4，refit_radius 至少 2（单位是行）")
+            raise ValueError(tr("err_aip_fit_min"))
         if self.max_fwhm >= 2 * self.fit_radius:
-            raise ValueError("auto_init.max_fwhm 要小于 2×fit_radius，否则半高交点会落在拟合窗口之外")
+            raise ValueError(tr("err_aip_max_lt_fit"))
 
     def as_settings(self) -> dict[str, Any]:
         return asdict(self)

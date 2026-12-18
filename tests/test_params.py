@@ -12,6 +12,7 @@ from stripe_label.core.defs import R_FIT, prep_derivs
 from stripe_label.core.doc import _auto_init, _relaxed_prominence, open_document
 from stripe_label.core.params import NO_DETECTION_COST, AutoInitParams
 from stripe_label.core.project import Project, load_project, save_project, scan_images
+from stripe_label.i18n import set_language
 
 from tests.helpers import stripe_scene
 
@@ -126,6 +127,7 @@ def test_recipes_do_not_hurt_a_normal_stripe() -> None:
     ({"thin_fwhm": 20}, "thin_fwhm"),
 ])
 def test_bad_settings_are_rejected_with_a_hint(bad: dict, word: str) -> None:
+    set_language("zh_CN")
     with pytest.raises(ValueError, match=word):
         AutoInitParams.from_settings({"auto_init": bad})
 
@@ -161,7 +163,11 @@ def test_load_project_rejects_bad_auto_init(tmp_path: Path) -> None:
     (tmp_path / "images").mkdir()
     pf.write_text(json.dumps({"version": 1, "images_dir": "images",
                               "settings": {"auto_init": {"prominence": "low"}}}), encoding="utf-8")
+    set_language("zh_CN")
     with pytest.raises(ValueError, match="有限数字"):
+        load_project(pf)
+    set_language("en")
+    with pytest.raises(ValueError, match="finite number"):
         load_project(pf)
 
 

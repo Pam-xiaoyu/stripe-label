@@ -71,10 +71,47 @@ def run_gui(project_path: str | None = None) -> int:
 
     sys.setswitchinterval(0.002)
     app = QApplication.instance() or QApplication(sys.argv)
+    _set_app_icon(app)
+    _install_excepthook()
     project = load_project(project_path) if project_path else None
     win = MainWindow(project=project, settings=QSettings("stripe-label", "stripe-label"))
     win.show()
     return app.exec()
+
+
+def _set_app_icon(app) -> None:
+    """窗口和任务栏图标（打包成 exe 时，exe 文件本身的图标由 PyInstaller 的 --icon 设）。"""
+    from importlib.resources import files
+
+    from PySide6.QtGui import QIcon
+
+    icon = files("stripe_label") / "assets" / "icon.ico"
+    if icon.is_file():
+        app.setWindowIcon(QIcon(str(icon)))
+
+
+def _install_excepthook() -> None:
+    """打包成无控制台的 exe 后，没接住的异常会一声不响地没了：写日志文件，再弹个框告诉人。"""
+    import traceback
+    from pathlib import Path
+
+    from PySide6.QtCore import QStandardPaths
+    from PySide6.QtWidgets import QMessageBox
+
+    from .i18n import tr
+
+    def hook(exc_type, exc, tb):
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        log = Path(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)) / "stripe-label" / "error.log"
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as f:
+                f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n{text}")
+        except OSError:
+            pass
+        QMessageBox.critical(None, "stripe-label", tr("msg_crashed", err=str(exc), log=str(log)))
+
+    sys.excepthook = hook
 
 
 def run_screenshot(args) -> int:
@@ -92,6 +129,7 @@ def run_screenshot(args) -> int:
     from .ui.app import MainWindow
 
     app = QApplication.instance() or QApplication(sys.argv)
+    _set_app_icon(app)
     QMessageBox.information = staticmethod(lambda *a, **k: QMessageBox.Ok)
     QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.Ok)
     with tempfile.TemporaryDirectory() as td:
@@ -131,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command:
         from . import commands
+        from .i18n import set_language
+        set_language("en")                    # 子命令的帮助和输出是英文，报错也是
         return {"auto": commands.cmd_auto, "stats": commands.cmd_stats,
                 "merge": commands.cmd_merge, "audit": commands.cmd_audit}[args.command](args)
     if args.screenshot:

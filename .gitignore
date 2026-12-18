@@ -16,3 +16,6 @@ tmp*/
 
 # 本机专用的 uv 配置（镜像源等），不入库
 uv.toml
+
+# PyInstaller 每次构建自动生成的 spec（构建脚本 packaging/build_exe.py 才是源头）
+packaging/*.spec
