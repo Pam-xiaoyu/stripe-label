@@ -149,6 +149,8 @@ TEXTS = {
         "<li>Move selection: Shift+↑/↓ by 1 px, Ctrl+Shift+↑/↓ by 0.1 px, middle-drag inside; X clears the selection</li>"
         "<li>R-drag = invalid paint, Ctrl+R-drag = restore; T smooth, L line fill</li>"
         "<li>E extend to full stripe; O old labels; K alt definitions; G brightness; N next alert</li>"
+        "<li>Auto-init finds no line or leaves many holes: <b>Auto-init parameters…</b> on the toolbar; "
+        "pick the recipe from the measured contrast and width</li>"
         "<li>D/A next/previous; U next pending; click the file list to jump; Ctrl+S save only</li>"
         "</ul>"
         "<h3>Convention</h3>"

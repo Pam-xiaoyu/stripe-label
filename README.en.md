@@ -50,6 +50,10 @@ For running the tests on a machine without a display, the first six are enough (
 `QT_QPA_PLATFORM=offscreen`). Opening a window on a desktop additionally needs the X11 xcb libraries; on Ubuntu the
 one usually missing is `libxcb-cursor0`.
 
+**Windows, without Python**: download `StripeLabel-<version>-win-x64.zip` from [Releases](https://github.com/Pam-xiaoyu/stripe-label/releases), unzip it and
+double-click `StripeLabel.exe`. The command-line subcommands work from the unzip folder too (`StripeLabel.exe auto …`).
+The program is not code-signed; if an antivirus blocks it, add the folder to its allow list.
+
 ## Quick start
 
 1. Click **Open image folder** and pick the folder that holds the images (subfolders are read recursively).
@@ -62,8 +66,8 @@ one usually missing is `libxcb-cursor0`.
 4. When you are done, the labels are in the label folder, same names and same folder structure as the images.
 
 **Batch auto-init** on the toolbar computes the line for every image that is not reviewed yet (reviewed images are
-left alone) — useful once at the start, before fixing image by image. The **Labeling guide** (or `F1`) has the
-full instructions.
+left alone) — useful once at the start, before fixing image by image. The in-program guide (`F1`) is the short version; the full one is the
+[labeling guide](docs/labeling-guide.en.md).
 
 ### Operations
 
@@ -147,8 +151,9 @@ One image folder can have several project files (one per annotator): click "Open
 ## Auto-init parameters
 
 Auto-init finds bright bands and center candidates in every column, then picks one coherent line with dynamic
-programming. All thresholds can be changed per dataset in `settings.auto_init` of the project file; anything you
-leave out keeps its default:
+programming. The thresholds can be changed per dataset, either with **Auto-init parameters…** on the toolbar (defaults,
+the measured values and recipe buttons — see the [labeling guide](docs/labeling-guide.en.md)) or by editing
+`settings.auto_init` in the project file. Anything you leave out keeps its default:
 
 | Parameter | Default | Meaning |
 |---|---|---|
@@ -175,7 +180,8 @@ Where the defaults fail, and what to change (`c` = measured contrast, `f` = meas
 These recipes were verified on synthetic images (contrast 40–200, FWHM 1.6–56 rows, 1–6× resolution: at least 95 %
 of the columns found, median error within 0.2 px). The values must satisfy
 `thin_fwhm < wide_fwhm < max_fwhm < 2 × fit_radius`; a mistake is reported when the project is opened, naming the
-parameter. Reopen the project with **Open project file** for changes to take effect. Labels you already saved are not
+parameter — when the project is opened, or when you press OK in the dialog. Changes made in the dialog take effect at
+once; if you edit the project file by hand, reopen it with **Open project file**. Labels you already saved are not
 touched; the new values only apply to images not labeled yet and to unreviewed images recomputed by batch auto-init.
 
 Lower thresholds also admit more distractors (arc light, spatter) — check a few images after changing them.
@@ -183,9 +189,17 @@ Lower thresholds also admit more distractors (arc light, spatter) — check a fe
 ## Several annotators
 
 One project file per person: the same `images_dir`, different `annotator` and `labels_dir`, and an `include` list
-that splits the images. Everyone hands back their label folder. **The command-line tools for merging and statistics
-(`stripe-label merge` / `stats` / `audit`) are not written yet**, so merging is manual for now (the folder structures
-are identical; take the union by relative path).
+that splits the images. Everyone hands their label folder to the person who combines them, who uses the command line:
+
+```bash
+stripe-label stats --project p.stripelabel.json --by annotator     # how much each person labeled and reviewed
+stripe-label auto --project p.stripelabel.json                     # auto-init for the images nobody has labeled yet
+stripe-label merge --out merged a_labels b_labels                  # merge; conflicts listed in merged/_merge_conflicts.json
+stripe-label audit --project p.stripelabel.json --out audit.csv    # one row per image, to pick the suspicious ones
+```
+
+`merge` takes the union by relative path. If two people both reviewed the same image and their labels differ, the one
+saved later is kept by default; with `--keep-first` the folder given first wins. The full workflow is in the labeling guide.
 
 ## Known limitations
 
@@ -195,7 +209,8 @@ are identical; take the union by relative path).
   stripe datasets the defaults found only part of the stripe in many images; changing the parameters helped but did
   not fix it.
 - Color images are converted to grayscale.
-- No standalone executable yet; a Python environment is required.
+- The standalone build is Windows-only for now. On other systems install from source, or run
+  `python packaging/build_exe.py` yourself.
 
 ## Development
 
@@ -209,6 +224,8 @@ python -m ruff check src tests
 python tests/selfcheck_gui.py --images IMAGE_FOLDER [--labels LABEL_FOLDER --meta META_FOLDER]
                                                     # real-window self-check (a window opens); works on a copy of the labels
 python docs/screenshot.py                           # regenerate the README screenshots (synthetic image)
+stripe-label --screenshot shot.png --project P --lang en       # render the UI on your own data, no window
+python packaging/build_exe.py                    # Windows standalone build into dist/
 ```
 
 Tested on Windows and Linux (Ubuntu 24.04) with Python 3.10–3.13.

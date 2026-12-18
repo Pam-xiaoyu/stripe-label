@@ -42,7 +42,12 @@ Linux 上 PySide6 要用系统的 OpenGL、字体和 xkb 库，精简的服务�
 sudo apt install libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0 libxcb-cursor0
 ```
 
-在没有显示器的机器上跑测试只要前六项（测试用离屏平台 `QT_QPA_PLATFORM=offscreen`）；要在桌面里打开窗口还得有 X11 的 xcb 库，Ubuntu 上常缺的是 `libxcb-cursor0`。
+在没有显示器的机器上跑测试只要前六项（测试用离屏平台 `QT_QPA_PLATFORM=offscreen`）；要在桌面里打开窗口还得有
+X11 的 xcb 库，Ubuntu 上常缺的是 `libxcb-cursor0`。
+
+**Windows 免安装版**：到 [Releases](https://github.com/Pam-xiaoyu/stripe-label/releases) 下载 `StripeLabel-<版本>-win-x64.zip`，解压后双击
+`StripeLabel.exe`，不需要 Python。命令行子命令在解压目录里也能用（`StripeLabel.exe auto …`）。程序没有数字签名，
+被杀毒软件拦截时把解压目录加进白名单。
 
 ## 快速开始
 
@@ -55,7 +60,7 @@ sudo apt install libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib
 4. 全部标完，标注在标注目录里，与图像同名、目录结构相同。
 
 工具栏的 **批量自动初值** 会给所有还没复核的图先算一遍线（已复核的不动），适合一开始先跑一遍再逐张修。
-**标注指南**（或 `F1`）里有完整的操作说明。
+程序里按 `F1` 有简版说明；完整的用法见 [《标注指南》](docs/labeling-guide.zh.md)。
 
 ### 操作表
 
@@ -135,8 +140,9 @@ def read_label(path, width):
 
 ## 自动初值参数
 
-自动初值先在每一列找亮带、算出中心候选，再用动态规划选出一条连贯的线。门限类的数值都可以在项目文件的
-`settings.auto_init` 里按数据集改，不写就是默认值：
+自动初值先在每一列找亮带、算出中心候选，再用动态规划选出一条连贯的线。门限类的数值可以按数据集改：
+用工具栏的 **自动初值参数…**（带默认值、量到的数和配方按钮），或者手改项目文件的 `settings.auto_init`。
+不写就是默认值：
 
 | 参数 | 默认 | 含义 |
 |---|---|---|
@@ -162,16 +168,25 @@ def read_label(path, width):
 
 这几组配方在合成图上验证过（对比度 40–200、半高宽 1.6–56 行、分辨率 1–6 倍，有效列都在 95% 以上，
 中位误差不超过 0.2 px）。数值要满足 `thin_fwhm < wide_fwhm < max_fwhm < 2 × fit_radius`，
-写错了在打开项目时就会报错并指出是哪个参数。改完项目文件后用 **打开项目文件** 重新打开才生效；
-已经保存的标注不受影响，新参数只用于还没标的图和批量自动初值重算的未复核图。
+写错了在打开项目时或点确定时就会报错并指出是哪个参数。用对话框改完立即生效；手改项目文件的，要用
+**打开项目文件** 重新打开才生效。已经保存的标注不受影响，新参数只用于还没标的图和批量自动初值重算的未复核图。
 
 门限放得越低，弧光、飞溅这些干扰也越容易被当成条纹，调完先抽几张看看。
 
 ## 多人协作
 
 每人一份项目文件：`images_dir` 相同，`annotator`、`labels_dir` 不同，`include` 各分一段。标完把各自的标注目录
-交给汇总的人。**合并和统计的命令行（`stripe-label merge` / `stats` / `audit`）还没有做**，目前要自己合并
-（目录结构相同，按相对路径取并集即可）。
+交给汇总的人，用命令行处理：
+
+```bash
+stripe-label stats --project p.stripelabel.json --by annotator     # 每人标了多少、复核了多少
+stripe-label auto --project p.stripelabel.json                     # 给还没标的图出自动初值
+stripe-label merge --out merged a_labels b_labels                  # 合并；冲突清单在 merged/_merge_conflicts.json
+stripe-label audit --project p.stripelabel.json --out audit.csv    # 逐图审计表，挑出可疑的图
+```
+
+`merge` 按相对路径取并集。同一张图两个人都复核了而内容不同算冲突：默认保留保存时间较新的，加 `--keep-first`
+则保留命令行里先给的目录。完整流程见《标注指南》。
 
 ## 已知限制
 
@@ -179,7 +194,7 @@ def read_label(path, width):
 - 自动初值的默认参数只在一类图上调过。别的图要先改参数；即使改了，在有些数据集上仍会有孔洞和漏检，要手工修。
   在另外三个公开条纹数据集上抽样试过，默认参数下不少图只能找到条纹的一部分，改参数后有改善但不彻底。
 - 彩色图按灰度处理。
-- 还没有打包成 exe，需要 Python 环境。
+- 免安装版目前只有 Windows 的。别的系统从源码安装，或者自己运行 `python packaging/build_exe.py` 打包。
 
 ## 开发
 
@@ -193,6 +208,8 @@ python -m ruff check src tests
 python tests/selfcheck_gui.py --images 图像文件夹 [--labels 标注文件夹 --meta 元数据文件夹]
                                                     # 真实窗口自检（会弹出窗口），只在标注的副本上操作
 python docs/screenshot.py                           # 重新生成 README 的截图（合成图）
+stripe-label --screenshot shot.png --project P --lang zh_CN   # 用自己的数据渲染一张界面图，不开窗口
+python packaging/build_exe.py                    # 打 Windows 免安装版到 dist/
 ```
 
 在 Windows 和 Linux（Ubuntu 24.04）、Python 3.10–3.13 上测试过。
