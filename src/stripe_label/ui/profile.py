@@ -9,11 +9,23 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..core.doc import ImageDoc
-from ..core.defs import fit_at
+from ..core.defs import BandFit, fit_at
 from ..i18n import tr
 from . import theme
 
 HALF = 60            # 显示主视图中心上下各多少行
+
+
+def current_fit(doc: ImageDoc | None, view_cy) -> tuple[int, BandFit | None]:
+    """当前列、以主视图中心行为中心的亮带拟合。剖面面板和"自动初值参数"对话框共用。
+
+    ``view_cy`` 是返回主视图中心连续坐标的函数（像素中心在 +0.5，所以先减半个像素）。
+    """
+    if doc is None:
+        return 0, None
+    xc = int(np.clip(doc.cur_col, 0, doc.W - 1))
+    fit = fit_at(doc.img_f, doc.g1, xc, float(view_cy()) - 0.5, r=doc.aip.fit_radius)
+    return xc, fit
 
 
 class ProfilePanel(QWidget):
@@ -59,7 +71,7 @@ class ProfilePanel(QWidget):
         if np.isfinite(doc.st.y_auto[xc]):
             p.setPen(QPen(QColor(theme.AUTOBASE), 1))
             p.drawLine(QPointF(W - 50, py_of(doc.st.y_auto[xc])), QPointF(W, py_of(doc.st.y_auto[xc])))
-        fit = fit_at(doc.img_f, doc.g1, xc, float(cy), r=doc.aip.fit_radius)
+        _xc, fit = current_fit(doc, self.get_cy)
         if fit is not None:
             for name, color in (("midline", theme.LINE), ("band", theme.BAND), ("ridge", theme.RIDGE)):
                 v = getattr(fit, name)

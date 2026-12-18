@@ -388,9 +388,11 @@ def open_document(
     definition: str | None = None,
     annotator: str = "",
     with_prev: bool = True,
+    reinit: bool = False,
 ) -> ImageDoc:
     """装载一张图：已有标注就加载，没有就自动初值。
 
+    ``reinit=True`` 时，纯自动值（未复核、没有人工改动）的已有标注也重算；别的标注不动。
     只读文件、不算界面相关的东西，可以在后台线程调用。
     """
     img = read_image(img_path)
@@ -407,7 +409,7 @@ def open_document(
     mf = meta_path_for(project, img_path)
     meta = lio.load_meta(lp, meta_file=mf)
     mode = "auto"
-    if lp.is_file():
+    if lp.is_file() and not (reinit and lio.is_pure_auto(meta)):
         y, xa, xb = lio.load_v2(lp, width=W, max_y=H)
         st.y = y
         st.src = np.where(np.isfinite(y), SRC_AUTO, SRC_INVALID).astype(np.uint8)

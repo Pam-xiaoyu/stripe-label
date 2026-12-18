@@ -13,6 +13,7 @@ from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from stripe_label.core.doc import open_document
 from stripe_label.core.project import load_project, scan_images
 from stripe_label.i18n import LANGUAGES, tr
 from stripe_label.ui.app import MainWindow
@@ -305,17 +306,38 @@ def test_batch_progress_counts_images(win: MainWindow, monkeypatch):
 
 
 def test_batch_auto_reports_progress_and_honors_cancel(tmp_path):
-    from stripe_label.ui.app import _batch_auto
+    from stripe_label.core.batch import batch_auto
 
     proj = make_project(tmp_path, n=4)
     images = scan_images(proj)
     ticks = []
-    done, skipped = _batch_auto(proj, images, -1, ticks.append, lambda: False)
-    assert ticks == [1, 2, 3, 4] and (done, skipped) == (4, 0)
+    res = batch_auto(proj, images, progress=ticks.append)
+    assert ticks == [1, 2, 3, 4] and (res.done, res.skipped) == (4, 0) and not res.failed
 
     ticks = []
-    done, skipped = _batch_auto(proj, images, -1, ticks.append, lambda: len(ticks) >= 2)   # 两张后取消
-    assert ticks == [1, 2] and done + skipped == 2
+    res = batch_auto(proj, images, progress=ticks.append, should_stop=lambda: len(ticks) >= 2)   # 两张后取消
+    assert ticks == [1, 2] and res.done + res.skipped == 2
+
+
+def test_batch_auto_never_overwrites_manual_work(tmp_path):
+    """纯自动值的未复核标注可以重算；有人工改动或已复核的，批量操作不碰。"""
+    from stripe_label.core.batch import batch_auto, needs_auto_init
+
+    proj = make_project(tmp_path, n=3)
+    images = scan_images(proj)
+    batch_auto(proj, images)                                   # 先都出自动初值
+    assert [needs_auto_init(proj, p, True) for p in images] == [True, True, True]
+    d0 = open_document(proj, images[0], 0, images)
+    d0.set_point(400, float(d0.st.y[400]))
+    d0.save(reviewed=False)                                    # 图 0：有人工改动，未复核
+    open_document(proj, images[1], 1, images).save(reviewed=True)   # 图 1：已复核
+    assert [needs_auto_init(proj, p, True) for p in images] == [False, False, True]
+    assert [needs_auto_init(proj, p, False) for p in images] == [False, False, False]
+    y0 = float(open_document(proj, images[0], 0, images).st.y[400])
+    res = batch_auto(proj, images, overwrite_unreviewed=True)
+    assert res.done == 1 and res.skipped == 2
+    assert open_document(proj, images[0], 0, images).st.y[400] == y0
+    assert json.loads((proj.meta_dir_resolved() / "img_1.json").read_text(encoding="utf-8"))["reviewed"] is True
 
 
 def _pump_until_idle(app, win, timeout=20.0):

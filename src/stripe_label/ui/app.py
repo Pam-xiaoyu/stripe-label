@@ -19,12 +19,15 @@ from PySide6.QtCore import QLocale, QSettings, Qt
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QLabel, QMainWindow, QMessageBox,
-    QProgressDialog, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
+    QDialog, QProgressDialog, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
 from ..core import io as lio
+from ..core.batch import batch_auto
 from ..core.doc import ImageDoc, open_document
+from ..core.edit import SRC_MANUAL
+from ..core.params import AutoInitParams
 from ..core.project import (
     Project, label_path_for, load_project, meta_path_for, save_project, scan_images,
 )
@@ -32,9 +35,10 @@ from ..i18n import LANGUAGES, set_language, tr
 from . import theme
 from .actions import DocActions
 from .dialogs import GuideDialog, AboutDialog, ask_open_project, create_project_flow
+from .params_dialog import AutoInitParamsDialog
 from .files_panel import FilesPanel
 from .overview import OverviewPanel
-from .profile import ProfilePanel
+from .profile import ProfilePanel, current_fit
 from .view import StripeView
 from .tasks import Task, UserError
 
@@ -139,6 +143,9 @@ class MainWindow(DocActions, QMainWindow):
         self.act_auto_batch = QAction(self)
         self.act_auto_batch.triggered.connect(self.batch_auto_dialog)
         tb.addAction(self.act_auto_batch)
+        self.act_aip = QAction(self)
+        self.act_aip.triggered.connect(self.auto_params_dialog)
+        tb.addAction(self.act_aip)
         tb.addSeparator()
 
         self.lbl_definition = QLabel()
@@ -312,7 +319,7 @@ class MainWindow(DocActions, QMainWindow):
         if self.images and not self.busy:
             self.switch_to(self._first_pending(from_index=self.index + 1))
 
-    def _load(self, idx: int, review_current: bool = False) -> None:
+    def _load(self, idx: int, review_current: bool = False, reinit: bool = False) -> None:
         """后台：先保存当前图（有改动，或是要复核），再装载第 idx 张。"""
         prev = self.doc
         need_save = prev is not None and (prev.dirty or review_current)
@@ -329,7 +336,7 @@ class MainWindow(DocActions, QMainWindow):
                 except lio.EmptyLabelError as e:      # 一个有效列都没有：告诉人怎么办
                     raise UserError(tr("status_empty_label")) from e
             return open_document(project, images[idx], idx, images,
-                                 definition=definition, annotator=annotator)
+                                 definition=definition, annotator=annotator, reinit=reinit)
 
         def loaded(doc: ImageDoc) -> None:
             if need_save:
@@ -453,6 +460,32 @@ class MainWindow(DocActions, QMainWindow):
         self.def_combo.blockSignals(False)
         self.switch_to(start_index if start_index is not None else self._first_pending())
 
+    def auto_params_dialog(self) -> None:
+        """编辑项目的自动初值参数：改完写回项目文件。当前图没有人工改动、也没复核时，立刻按新参数重算。"""
+        if self.project is None or self.busy:
+            return
+        old = AutoInitParams.from_settings(self.project.settings)
+        fit = current_fit(self.doc, lambda: self.view.view.cy)[1] if self.doc is not None else None
+        measured = (fit.contrast, fit.fwhm) if fit is not None and fit.ok else None
+        dlg = AutoInitParamsDialog(old, measured, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        new = dlg.params()
+        self.project.settings["auto_init"] = new.as_settings()
+        self.save_project_file()
+        self.view.set_hint(tr("hint_aip_saved"))
+        doc = self.doc
+        if doc is None or new == old:
+            return
+        doc.aip = new
+        pure_auto = (not doc.st.reviewed and not doc.st.pinned.any()
+                     and not (doc.st.src == SRC_MANUAL).any())
+        if pure_auto:
+            self._load(doc.index, reinit=True)
+        else:
+            doc.refresh_quality()
+            self._update_panels()
+
     def save_project_file(self) -> None:
         """把项目设置写回项目文件（中心定义等）。写不进去只在主视图提示，不打断标注。"""
         if self.project is None or self.project.path is None:
@@ -475,8 +508,9 @@ class MainWindow(DocActions, QMainWindow):
         dlg.canceled.connect(stop.set)
         result: dict = {}
 
-        def work(progress) -> tuple[int, int]:
-            return _batch_auto(project, images, skip, progress, stop.is_set)
+        def work(progress):
+            return batch_auto(project, images, stop.is_set, progress,
+                             overwrite_unreviewed=True, skip={skip})
 
         def close_dlg() -> None:
             dlg.reset()
@@ -489,15 +523,18 @@ class MainWindow(DocActions, QMainWindow):
             self._codes = self._compute_codes()
             self._meta_cache.clear()
             self.files.set_data([p.name for p in self.images], list(self._codes), self.index)
+            failed = len(result.get("failed", []))
             key = "msg_auto_batch_canceled" if stop.is_set() else "msg_auto_batch_done"
-            QMessageBox.information(self, tr("msg_auto_batch_title"), tr(key, done=done, skipped=skipped))
+            QMessageBox.information(self, tr("msg_auto_batch_title"),
+                                    tr(key, done=done, skipped=skipped, failed=failed))
 
         def failed(message: str) -> None:
             close_dlg()
             QMessageBox.warning(self, tr("msg_auto_batch_title"), message)
 
         def got(value) -> None:
-            result["r"] = value
+            result["r"] = (value.done, value.skipped)
+            result["failed"] = value.failed
             finished()
 
         task = self._run(work, got, on_failed=failed, with_progress=True)
@@ -548,6 +585,7 @@ class MainWindow(DocActions, QMainWindow):
         self.act_save.setText(tr("act_save"))
         self.act_save_next.setText(tr("act_save_next"))
         self.act_auto_batch.setText(tr("act_auto_batch"))
+        self.act_aip.setText(tr("act_aip"))
         self.act_guide.setText(tr("act_guide"))
         self.act_about.setText(tr("act_about"))
         self.act_exit.setText(tr("act_exit"))
@@ -575,26 +613,3 @@ class MainWindow(DocActions, QMainWindow):
             self.settings.setValue("last_project", str(self.project.path))
         super().closeEvent(e)
 
-
-def _batch_auto(project: Project, images: list[Path], skip: int, progress, should_stop) -> tuple[int, int]:
-    """工作线程里跑：给未复核的图重算自动初值并保存。返回 (完成数, 跳过数)。
-
-    ``progress`` 每处理一张图收到已处理的张数（1..N，含跳过的）；``should_stop`` 为真就停。"""
-    done = skipped = 0
-    for i, p in enumerate(images):
-        if should_stop():
-            break
-        lp = label_path_for(project, p)
-        meta = lio.load_meta(lp, meta_file=meta_path_for(project, p)) if lp.is_file() else None
-        if i == skip or (meta is not None and meta.get("reviewed")):
-            skipped += 1
-        else:
-            try:
-                open_document(project, p, i, images, with_prev=False,
-                              definition=project.settings.get("definition", "midline"),
-                              annotator=project.settings.get("annotator", "")).save(reviewed=False)
-                done += 1
-            except (ValueError, OSError):
-                skipped += 1                # 个别坏图跳过，不拖垮整批
-        progress(i + 1)                       # 已处理的图片数（含跳过的）
-    return done, skipped

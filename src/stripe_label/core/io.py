@@ -163,6 +163,15 @@ def decode_rle(runs: list[list[int]], width: int) -> np.ndarray:
     return src
 
 
+def is_pure_auto(meta: dict | None) -> bool:
+    """未复核、没有任何人工 / 插值列和控制点的标注：重算自动初值不会丢掉人的工作。"""
+    if not meta or meta.get("reviewed"):
+        return False
+    if any(int(run[2]) in (SRC_MANUAL, SRC_INTERP) for run in (meta.get("src") or [])):
+        return False
+    return not meta.get("pinned")
+
+
 def save_meta(
     txt_path: str | Path,
     meta_file: str | Path | None,
