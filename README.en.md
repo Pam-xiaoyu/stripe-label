@@ -25,14 +25,14 @@ re-track, delete, undo), press space to mark the image reviewed, and move on. Th
 Python 3.10 or newer.
 
 ```bash
-pip install git+https://github.com/<your-account>/stripe-label
+pip install git+https://github.com/Pam-xiaoyu/stripe-label
 stripe-label                      # start the GUI
 ```
 
 From source:
 
 ```bash
-git clone https://github.com/<your-account>/stripe-label
+git clone https://github.com/Pam-xiaoyu/stripe-label
 cd stripe-label
 python -m venv .venv
 .venv\Scripts\activate            # Windows; on Linux / macOS: source .venv/bin/activate
@@ -200,7 +200,7 @@ are identical; take the union by relative path).
 ## Development
 
 ```bash
-git clone https://github.com/<your-account>/stripe-label
+git clone https://github.com/Pam-xiaoyu/stripe-label
 cd stripe-label
 python -m venv .venv && .venv\Scripts\activate       # Linux / macOS: source .venv/bin/activate
 pip install -e ".[dev]"

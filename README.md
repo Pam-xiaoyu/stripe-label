@@ -21,14 +21,14 @@
 需要 Python 3.10 及以上。
 
 ```bash
-pip install git+https://github.com/<你的账号>/stripe-label
+pip install git+https://github.com/Pam-xiaoyu/stripe-label
 stripe-label                      # 打开界面
 ```
 
 从源码运行：
 
 ```bash
-git clone https://github.com/<你的账号>/stripe-label
+git clone https://github.com/Pam-xiaoyu/stripe-label
 cd stripe-label
 python -m venv .venv
 .venv\Scripts\activate            # Windows；Linux / macOS 用 source .venv/bin/activate
@@ -184,7 +184,7 @@ def read_label(path, width):
 ## 开发
 
 ```bash
-git clone https://github.com/<你的账号>/stripe-label
+git clone https://github.com/Pam-xiaoyu/stripe-label
 cd stripe-label
 python -m venv .venv && .venv\Scripts\activate       # Linux / macOS：source .venv/bin/activate
 pip install -e ".[dev]"
