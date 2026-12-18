@@ -14,7 +14,7 @@ import numpy as np
 from .core import io as lio
 from .core.batch import STATE_LABELED, STATE_NONE, STATE_REVIEWED, batch_auto, project_status
 from .core.doc import open_document
-from .core.project import Project, label_path_for, load_project, scan_images
+from .core.project import Project, dir_writable, label_path_for, load_project, scan_images
 
 META_DIR = "_meta"
 
@@ -33,6 +33,10 @@ def cmd_auto(args) -> int:
     project, images = _load(args.project)
     total = len(images)
     print(f"{total} images")
+    for d in (project.labels_dir, project.meta_dir_resolved()):
+        if not dir_writable(d):
+            _eprint(f"cannot create files in {d} - fix the folder (permissions / integrity level) first")
+            return 2
     ticks = {"n": 0}
 
     def tick(n: int) -> None:

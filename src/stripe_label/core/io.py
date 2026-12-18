@@ -125,7 +125,14 @@ def save_v2(
     y: np.ndarray,
     comment: dict[str, str] | None = None,
 ) -> tuple[int, int]:
-    """写标注。``y`` 是 ``[W]`` 亚像素行号（宽度随图像），NaN=无效。返回 (x1, x2)。
+    """写标注。``y`` 是 ``[W]`` 亚像素行号（宽度随图像），NaN=无效。返回 (x1, x2)。"""
+    text, x1, x2 = encode_v2(y, comment)
+    atomic_write_text(Path(txt_path), text)
+    return x1, x2
+
+
+def encode_v2(y: np.ndarray, comment: dict[str, str] | None = None) -> tuple[str, int, int]:
+    """标注文件的文本内容，不写盘。返回 (文本, x1, x2)。
 
     端点行取首末有效列；调用方应保证两端列有效（标注工具里保存前已满足）。
     """
@@ -139,8 +146,7 @@ def save_v2(
     lines = [" ".join(toks), f"{x1} {int(round(y[x1]))} {x2} {int(round(y[x2]))}"]
     for k, v in (comment or {}).items():
         lines.append(f"# {k}: {v}")
-    atomic_write_text(Path(txt_path), "\n".join(lines) + "\n")
-    return x1, x2
+    return "\n".join(lines) + "\n", x1, x2
 
 
 def encode_rle(src: np.ndarray) -> list[list[int]]:
@@ -185,6 +191,20 @@ def save_meta(
 
     ``pinned`` 是 bool [W]（锁定列即控制点）。
     """
+    data = meta_dict(src, pinned, defn, reviewed, extra)
+    p = Path(meta_file) if meta_file is not None else meta_path(txt_path)
+    atomic_write_text(p, json.dumps(data, ensure_ascii=False, indent=1))
+    return p
+
+
+def meta_dict(
+    src: np.ndarray,
+    pinned: np.ndarray,
+    defn: str,
+    reviewed: bool,
+    extra: dict | None = None,
+) -> dict:
+    """元数据字典，不写盘（`save_meta` 和恢复副本共用）。"""
     data = {
         "def": defn,
         "reviewed": bool(reviewed),
@@ -194,9 +214,7 @@ def save_meta(
     }
     if extra:
         data.update(extra)
-    p = Path(meta_file) if meta_file is not None else meta_path(txt_path)
-    atomic_write_text(p, json.dumps(data, ensure_ascii=False, indent=1))
-    return p
+    return data
 
 
 def load_meta(txt_path: str | Path, meta_file: str | Path | None = None) -> dict | None:

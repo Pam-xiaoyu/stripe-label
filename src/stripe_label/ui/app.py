@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
 
@@ -29,8 +30,9 @@ from ..core.doc import ImageDoc, open_document
 from ..core.edit import SRC_MANUAL
 from ..core.params import AutoInitParams
 from ..core.project import (
-    Project, label_path_for, load_project, meta_path_for, save_project, scan_images,
+    Project, dir_writable, label_path_for, load_project, meta_path_for, save_project, scan_images,
 )
+from ..core.recovery import pending_recovery, restore_recovery
 from ..i18n import LANGUAGES, set_language, tr
 from . import theme
 from .actions import DocActions
@@ -41,6 +43,65 @@ from .overview import OverviewPanel
 from .profile import ProfilePanel, current_fit
 from .view import StripeView
 from .tasks import Task, UserError
+
+
+def _process_integrity_rid() -> int | None:
+    """Windows：本进程的完整性级别（RID：0x1000 低、0x2000 中、0x3000 高、0x4000 系统）。
+
+    非 Windows、或查不出来，都返回 None。
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        advapi32 = ctypes.windll.advapi32
+        kernel32 = ctypes.windll.kernel32
+        # 64 位下必须声明类型，否则句柄被截成 32 位（ pseudo 句柄 -1 会变成无效句柄）
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+        advapi32.OpenProcessToken.restype = wintypes.BOOL
+        advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                 wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        advapi32.GetTokenInformation.restype = wintypes.BOOL
+        token = wintypes.HANDLE()
+        if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+            return None
+        try:
+            needed = wintypes.DWORD()
+            advapi32.GetTokenInformation(token, 25, None, 0, ctypes.byref(needed))       # TokenIntegrityLevel
+            buf = ctypes.create_string_buffer(needed.value)
+            if not advapi32.GetTokenInformation(token, 25, buf, needed, ctypes.byref(needed)):
+                return None
+            sid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0]                    # TOKEN_MANDATORY_LABEL.Label.Sid
+            advapi32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+            advapi32.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
+            advapi32.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
+            advapi32.GetSidSubAuthority.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+            count = advapi32.GetSidSubAuthorityCount(sid)[0]
+            rid = int(advapi32.GetSidSubAuthority(sid, count - 1)[0])
+            return rid
+        finally:
+            kernel32.CloseHandle(token)
+    except Exception:
+        return None
+
+
+def _process_is_low_integrity() -> bool:
+    """本进程是不是以低于"中"的完整性级别运行（这种进程写不进普通文件夹）。"""
+    rid = _process_integrity_rid()
+    return rid is not None and rid < 0x2000                                      # SECURITY_MANDATORY_MEDIUM_RID
+
+
+def _save_denied_message(doc: ImageDoc, err: OSError) -> str:
+    """写不进标注目录时状态栏上的话：说清楚改动现在在哪。"""
+    if doc.recovery_path is not None:
+        what = tr("status_save_denied_recovered", path=doc.recovery_path)
+    else:
+        what = tr("status_save_denied_kept")
+    return tr("status_save_denied", what=what, err=str(err))
 
 
 class MainWindow(DocActions, QMainWindow):
@@ -335,6 +396,8 @@ class MainWindow(DocActions, QMainWindow):
                     prev.save(reviewed=True if review_current else None)
                 except lio.EmptyLabelError as e:      # 一个有效列都没有：告诉人怎么办
                     raise UserError(tr("status_empty_label")) from e
+                except OSError as e:                  # 写不进标注目录：说清楚改动在哪
+                    raise UserError(_save_denied_message(prev, e)) from e
             return open_document(project, images[idx], idx, images,
                                  definition=definition, annotator=annotator, reinit=reinit)
 
@@ -389,7 +452,13 @@ class MainWindow(DocActions, QMainWindow):
             self.lbl_path.setText(tr("status_saved", path=path))
             self._update_panels()
 
-        self._run(lambda: doc.save(reviewed=reviewed), saved)
+        def save():
+            try:
+                return doc.save(reviewed=reviewed)
+            except OSError as e:
+                raise UserError(_save_denied_message(doc, e)) from e
+
+        self._run(save, saved)
 
     def accept_and_next(self) -> None:
         """空格：标记为已复核，保存，进下一张。有告警时第一次按只跳到告警处。"""
@@ -452,9 +521,11 @@ class MainWindow(DocActions, QMainWindow):
         if not self.images:
             QMessageBox.information(self, "", tr("msg_no_images"))
             return
+        self._offer_recovery(proj)
         self._codes = self._compute_codes()
         self._meta_cache.clear()
         self.files.set_data([p.name for p in self.images], list(self._codes), -1)
+        self._warn_if_unwritable(proj)
         self.def_combo.blockSignals(True)
         self.def_combo.setCurrentText(proj.settings.get("definition", "midline"))
         self.def_combo.blockSignals(False)
@@ -485,6 +556,29 @@ class MainWindow(DocActions, QMainWindow):
         else:
             doc.refresh_quality()
             self._update_panels()
+
+    def _offer_recovery(self, proj: Project) -> None:
+        """上次有标注没存进标注目录（暂存过）：问一句要不要写回去。"""
+        pend = pending_recovery(proj, proj.labels_dir)
+        if not pend:
+            return
+        if QMessageBox.question(self, tr("msg_recovery_title"),
+                                tr("msg_recovery_body", n=len(pend), folder=str(pend[0].info.parent))) != QMessageBox.Yes:
+            return
+        done, failed = restore_recovery(pend)
+        key = "msg_recovery_done" if not failed else "msg_recovery_failed"
+        QMessageBox.information(self, tr("msg_recovery_title"), tr(key, n=done if not failed else failed))
+
+    def _warn_if_unwritable(self, proj: Project) -> None:
+        """打开项目时先试一次"能不能往标注目录新建文件"——存不了要现在就说，不要等人标完一张才发现。"""
+        bad = [str(d) for d in (proj.labels_dir, proj.meta_dir_resolved()) if not dir_writable(d)]
+        if not bad:
+            return
+        if _process_is_low_integrity():
+            hint = tr("hint_low_integrity")
+        else:
+            hint = tr("hint_unwritable_generic")
+        QMessageBox.warning(self, tr("msg_unwritable_title"), tr("msg_unwritable_body", dirs="\n".join(bad), hint=hint))
 
     def save_project_file(self) -> None:
         """把项目设置写回项目文件（中心定义等）。写不进去只在主视图提示，不打断标注。"""
@@ -604,10 +698,13 @@ class MainWindow(DocActions, QMainWindow):
             try:
                 self.doc.save()
             except OSError as err:
-                QMessageBox.warning(self, tr("dlg_open_project_title"),
-                                    tr("status_save_failed", err=str(err)))
-                e.ignore()
-                return
+                if self.doc.recovery_path is None:          # 哪儿都没存上：不放人走
+                    QMessageBox.warning(self, tr("dlg_open_project_title"),
+                                        tr("status_save_failed", err=str(err)))
+                    e.ignore()
+                    return
+                QMessageBox.information(self, tr("dlg_open_project_title"),   # 已暂存：下次打开时恢复
+                                         tr("status_saved_to_recovery", path=self.doc.recovery_path))
         self.settings.setValue("geometry", self.saveGeometry())
         if self.project is not None and self.project.path is not None:
             self.settings.setValue("last_project", str(self.project.path))

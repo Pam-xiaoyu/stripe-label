@@ -28,6 +28,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -142,6 +143,18 @@ def scan_images(proj: Project) -> list[Path]:
             if proj.matches_include(rel):
                 out.append(p)
     return out
+
+
+def dir_writable(path: Path) -> bool:
+    """这个目录现在能不能新建文件（不存在就试着建）。打开项目时用它提前发现"存不了"。"""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".writable-check-", dir=str(path))
+        os.close(fd)
+        os.remove(name)
+        return True
+    except OSError:
+        return False
 
 
 def rel_to_images(proj: Project, img_path: str | Path) -> Path:

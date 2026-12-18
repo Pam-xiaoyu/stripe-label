@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from . import io as lio
+from .recovery import discard_recovery_copy, save_recovery_copy
 from .autoinit import track
 from .defs import fit_at, fit_many, prep_derivs
 from .. import __version__
@@ -76,6 +77,7 @@ class ImageDoc:
     meta_file: Path | None = None
     status: str = ""                     # 最近一次操作的提示键（界面层翻译）
     project: Project | None = None       # 所属项目
+    recovery_path: Path | None = None   # 上次保存失败时，暂存副本所在的目录（成功保存后清空）
     aip: AutoInitParams = field(default_factory=AutoInitParams)   # 自动初值参数（随项目）
     taper: int = 20                      # 平移选区时两端渐变的列数
 
@@ -303,12 +305,21 @@ class ImageDoc:
             "annotator": self.annotator,
             "source_image": self.name,
         })
-        save_v2(self.label_file, self.st.y, comment=comment)
         want_reviewed = bool(self.st.reviewed if reviewed is None else reviewed)
-        save_meta(self.label_file, self.meta_file, self.st.src, self.st.pinned, self.st.defn,
-                  reviewed=want_reviewed,
-                  extra={"annotator": self.annotator, "tool_version": __version__,
-                         "span": [int(self.span[0]), int(self.span[1])]})
+        extra = {"annotator": self.annotator, "tool_version": __version__,
+                 "span": [int(self.span[0]), int(self.span[1])]}
+        try:
+            save_v2(self.label_file, self.st.y, comment=comment)
+            save_meta(self.label_file, self.meta_file, self.st.src, self.st.pinned, self.st.defn,
+                      reviewed=want_reviewed, extra=extra)
+        except OSError:
+            # 写不进标注目录（只读、被占用、权限……）：先把这份标注暂存到恢复目录，再把错误抛给调用方
+            self.recovery_path = save_recovery_copy(
+                self.project, self.label_file, self.meta_file, self.st.y, comment,
+                self.st.src, self.st.pinned, self.st.defn, want_reviewed, extra)
+            raise
+        self.recovery_path = None
+        discard_recovery_copy(self.project, self.label_file)   # 已经正常保存，暂存副本不要再提示恢复
         self.st.reviewed = want_reviewed
         self.st.dirty = False
         self.dirty = False
