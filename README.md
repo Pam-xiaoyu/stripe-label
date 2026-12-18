@@ -39,8 +39,10 @@ stripe-label
 Linux 上 PySide6 要用系统的 OpenGL、字体和 xkb 库，精简的服务器或容器里通常要先装：
 
 ```bash
-sudo apt install libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0
+sudo apt install libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0 libxcb-cursor0
 ```
+
+在没有显示器的机器上跑测试只要前六项（测试用离屏平台 `QT_QPA_PLATFORM=offscreen`）；要在桌面里打开窗口还得有 X11 的 xcb 库，Ubuntu 上常缺的是 `libxcb-cursor0`。
 
 ## 快速开始
 

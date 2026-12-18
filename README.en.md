@@ -43,8 +43,12 @@ stripe-label
 On Linux, PySide6 needs the system OpenGL, font and xkb libraries. Minimal servers and containers usually need:
 
 ```bash
-sudo apt install libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0
+sudo apt install libgl1 libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3 libglib2.0-0 libxcb-cursor0
 ```
+
+For running the tests on a machine without a display, the first six are enough (the tests use the offscreen platform,
+`QT_QPA_PLATFORM=offscreen`). Opening a window on a desktop additionally needs the X11 xcb libraries; on Ubuntu the
+one usually missing is `libxcb-cursor0`.
 
 ## Quick start
 
