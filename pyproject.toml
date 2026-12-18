@@ -7,10 +7,6 @@ requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Pam-xiaoyu" }]
-[project.urls]
-Homepage = "https://github.com/Pam-xiaoyu/stripe-label"
-Repository = "https://github.com/Pam-xiaoyu/stripe-label"
-Issues = "https://github.com/Pam-xiaoyu/stripe-label/issues"
 keywords = ["laser stripe", "centerline", "annotation", "labeling", "structured light"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -37,6 +33,11 @@ dev = ["pytest>=7", "ruff>=0.6", "pyinstaller>=6"]
 
 [project.scripts]
 stripe-label = "stripe_label.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Pam-xiaoyu/stripe-label"
+Repository = "https://github.com/Pam-xiaoyu/stripe-label"
+Issues = "https://github.com/Pam-xiaoyu/stripe-label/issues"
 
 [build-system]
 requires = ["hatchling"]
