@@ -20,9 +20,6 @@ from scipy.ndimage import gaussian_filter1d
 R_FIT = 14
 #: 带宽范围重心向外扩的行数
 MARGIN = 2
-#: 半高宽上限：超过按弧光饱和丢弃（候选级）
-MAX_FWHM = 24.0
-
 DEFNAMES = ("midline", "band", "ridge")
 
 

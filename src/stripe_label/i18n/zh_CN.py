@@ -31,6 +31,7 @@ TEXTS = {
     "status_reviewed": "已复核",
     # 主视图角标与提示
     "view_pos": "列 {x} · y {y} · {z}×",
+    "profile_fit": "对比度 {contrast:.0f} · 半高宽 {fwhm:.1f} 行",
     "hint_no_selection": "未框选：主视图里左键拖动框选",
     "hint_deleted": "已删除 {n} 列（Ctrl+Z 撤销）",
     "hint_invalidated": "已标无效 {n} 列",

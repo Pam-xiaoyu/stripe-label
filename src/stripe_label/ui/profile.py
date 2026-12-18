@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from ..core.doc import ImageDoc
 from ..core.defs import fit_at
+from ..i18n import tr
 from . import theme
 
 HALF = 60            # 显示主视图中心上下各多少行
@@ -58,7 +59,7 @@ class ProfilePanel(QWidget):
         if np.isfinite(doc.st.y_auto[xc]):
             p.setPen(QPen(QColor(theme.AUTOBASE), 1))
             p.drawLine(QPointF(W - 50, py_of(doc.st.y_auto[xc])), QPointF(W, py_of(doc.st.y_auto[xc])))
-        fit = fit_at(doc.img_f, doc.g1, xc, float(cy))
+        fit = fit_at(doc.img_f, doc.g1, xc, float(cy), r=doc.aip.fit_radius)
         if fit is not None:
             for name, color in (("midline", theme.LINE), ("band", theme.BAND), ("ridge", theme.RIDGE)):
                 v = getattr(fit, name)
@@ -69,8 +70,10 @@ class ProfilePanel(QWidget):
 
         p.setPen(QPen(QColor(theme.TEXT_DIM), 1))
         yv = doc.st.y[xc]
-        p.drawText(8, 14, f"x {xc}   y {yv:.2f}   {doc.st.defn}" if np.isfinite(yv)
-                   else f"x {xc}   y --   {doc.st.defn}")
+        txt = f"x {xc}   y {yv:.2f}   {doc.st.defn}" if np.isfinite(yv) else f"x {xc}   y --   {doc.st.defn}"
+        if fit is not None and fit.ok:                 # 调自动初值参数要用的两个数
+            txt += "    " + tr("profile_fit", contrast=fit.contrast, fwhm=fit.fwhm)
+        p.drawText(8, 14, txt)
         p.end()
 
     def _set_from_mouse(self, e, fine: bool) -> None:

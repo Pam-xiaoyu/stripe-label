@@ -12,8 +12,9 @@ from .defs import (
 )
 from .doc import ImageDoc, open_document
 from .edit import LabelState
+from .params import AutoInitParams
 
 __all__ = [
-    "DEFNAMES", "BandFit", "FitColumns", "ImageDoc", "LabelState",
+    "AutoInitParams", "DEFNAMES", "BandFit", "FitColumns", "ImageDoc", "LabelState",
     "fit_at", "fit_many", "fit_window", "prep_derivs", "spread_of", "open_document",
 ]

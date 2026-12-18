@@ -22,15 +22,14 @@ import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
 
-from .defs import MAX_FWHM, R_FIT, BandFit, fit_window, spread_of
+from .defs import BandFit, fit_window, spread_of
+from .params import NEARBY_PENALTY, NO_DETECTION_COST, THIN_PENALTY, WIDE_PENALTY, AutoInitParams
 
 MAX_CAND = 6             # 每列最多几个候选
-PROMINENCE = 60.0        # find_peaks 的 prominence 门限
 PEAK_DISTANCE = 3        # 相邻峰的最小间距（行）
 MAX_STEP = 8.0           # 相邻列中心最大跳变（行）
 STEP_SCALE = 4.0         # 转移代价 (Δy / STEP_SCALE)²
-NO_ENTER = 5.0           # 进入"无检测"状态的代价
-NO_STAY = 0.3            # 无检测状态每列停留的代价
+NO_ENTER = 5.0           # 进入"无检测"状态的代价（停留代价见 params.NO_DETECTION_COST）
 SEED_BONUS = 6.0         # 种子附近候选的代价减免
 SEED_TOL = 2.5           # 种子附近（行）减代价的范围
 SEED_COL_TOL = 3         # 种子附近（列）
@@ -54,50 +53,55 @@ def column_candidates(
     g1: np.ndarray,
     x: int,
     prof_smooth: np.ndarray | None = None,
-    prominence: float = PROMINENCE,
+    prominence: float | None = None,
     distance: int = PEAK_DISTANCE,
     max_cand: int = MAX_CAND,
     prof_col: np.ndarray | None = None,
+    params: AutoInitParams | None = None,
 ) -> list[tuple[int, BandFit]]:
     """一列的亮带候选 ``[(峰行, BandFit)]``，按行排序。
 
     ``prof_col`` 直接给这一列的平滑剖面（省掉整幅平滑的切片索引）。
     """
     H = g.shape[0]
+    prm = params or AutoInitParams()
+    prom = prm.prominence if prominence is None else float(prominence)
     if prof_col is not None:
         prof = prof_col
     else:
         prof = prof_smooth[:, x] if prof_smooth is not None else gaussian_filter1d(
             g[:, x].astype(np.float64), 0.7)
-    pk, props = find_peaks(prof, prominence=prominence, distance=distance)
+    pk, props = find_peaks(prof, prominence=prom, distance=distance)
     if pk.size == 0:
         return []
     order = np.argsort(props["prominences"])[::-1][:max_cand]
     out: list[tuple[int, BandFit]] = []
     for j in order:
         p = int(pk[j])
-        lo = max(0, p - R_FIT)
-        hi = min(H, p + R_FIT + 1)
+        lo = max(0, p - prm.fit_radius)
+        hi = min(H, p + prm.fit_radius + 1)
         if hi - lo < 7:
             continue
         fit = fit_window(g[lo:hi, x], g1[lo:hi, x], float(lo))
         if fit is None or not fit.ok:
             continue
-        if not np.isfinite(fit.fwhm) or fit.fwhm > MAX_FWHM:
+        if not np.isfinite(fit.fwhm) or fit.fwhm > prm.max_fwhm:
             continue
         out.append((p, fit))
     out.sort(key=lambda t: t[0])
     return out
 
 
-def _cand_cost(f: BandFit) -> float:
-    c = 1.0 * (1.0 - min(f.contrast, 200.0) / 200.0)
-    if f.fwhm > 16.0:
-        c += 2.0
+def _cand_cost(f: BandFit, prm: AutoInitParams) -> float:
+    """候选代价：对比度越低越贵（对比度 ≥ prm.contrast_scale 时为 0）；宽带、近旁更亮、细带各加分。"""
+    scale = prm.contrast_scale
+    c = 1.0 * (1.0 - min(f.contrast, scale) / scale)
+    if f.fwhm > prm.wide_fwhm:
+        c += WIDE_PENALTY
     if f.nearby_bright:
-        c += 2.0
-    if f.fwhm < 2.5:
-        c += 0.5
+        c += NEARBY_PENALTY
+    if f.fwhm < prm.thin_fwhm:
+        c += THIN_PENALTY
     return c
 
 
@@ -108,8 +112,9 @@ def track(
     x2: int,
     defn: str = "midline",
     seeds: list[tuple[int, float]] | None = None,
-    prominence: float = PROMINENCE,
+    prominence: float | None = None,
     col_range: tuple[int, int] | None = None,
+    params: AutoInitParams | None = None,
 ) -> TrackResult:
     """对 ``[x1, x2]`` 的列跑动态规划，返回整条线。``seeds`` 是 [(列, 行)]。
 
@@ -118,6 +123,7 @@ def track(
     （整幅 sigma=0.7 平滑很贵；扩展到全宽时缺的只是一小段）。
     """
     H, W = g.shape
+    prm = params or AutoInitParams()
     x1 = max(0, int(x1))
     x2 = min(W - 1, int(x2))
     cols = list(range(x1, x2 + 1))
@@ -133,16 +139,16 @@ def track(
     # 时改用 x - lo 取列——所以这里给候选检测加个偏移（直接改函数签名太侵入）。
     def _cand(x: int):
         if col_range is None:
-            return column_candidates(g, g1, x, prof_smooth=prof_all, prominence=prominence)
+            return column_candidates(g, g1, x, prof_smooth=prof_all, prominence=prominence, params=prm)
         return column_candidates(g, g1, x, prof_smooth=None, prominence=prominence,
-                                 prof_col=prof_all[:, x - lo])
+                                 prof_col=prof_all[:, x - lo], params=prm)
     cands = {x: _cand(x) for x in cols}
     ys_arr: list[np.ndarray] = []
     cs_arr: list[np.ndarray] = []
     for x in cols:
         cl = cands[x]
         ys = np.array([f.center(defn) for _, f in cl], dtype=np.float64)
-        cs = np.array([_cand_cost(f) for _, f in cl], dtype=np.float64)
+        cs = np.array([_cand_cost(f, prm) for _, f in cl], dtype=np.float64)
         ys_arr.append(ys)
         cs_arr.append(cs)
 
@@ -195,7 +201,7 @@ def track(
                 best, arg = prev[npc] + cs_arr[i][j], npc
             dp[j] = best
             par[j] = arg
-        no_from_no = prev[npc] + NO_STAY if prev[npc] < INF else INF
+        no_from_no = prev[npc] + NO_DETECTION_COST if prev[npc] < INF else INF
         no_from_cand = prev[:npc].min() + NO_ENTER if npc > 0 and prev[:npc].min() < INF else INF
         dp[nc] = min(no_from_no, no_from_cand)
         par[nc] = npc if no_from_no <= no_from_cand else int(np.argmin(prev[:npc])) if npc > 0 else npc
@@ -235,10 +241,12 @@ def retrack(
     defn: str,
     seed_x: int,
     seed_y: float,
+    params: AutoInitParams | None = None,
 ) -> TrackResult:
     """选区内以一个种子列重新跟踪（界面的 Shift+F）。"""
     c = np.asarray(cols)
     xs = np.flatnonzero(c)
     if xs.size == 0:
         raise ValueError("重跟踪的选区为空")
-    return track(g, g1, int(xs[0]), int(xs[-1]), defn=defn, seeds=[(int(seed_x), float(seed_y))])
+    return track(g, g1, int(xs[0]), int(xs[-1]), defn=defn, seeds=[(int(seed_x), float(seed_y))],
+                 params=params)

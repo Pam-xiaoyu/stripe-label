@@ -31,6 +31,19 @@ def synthetic_scene(h: int = 300, w: int = 800, seed: int = 0):
     return np.clip(g, 0, 255), y_truth, int(w * 0.1), int(w * 0.95)
 
 
+def stripe_scene(h: int = 300, w: int = 800, sigma: float = 3.0, amp: float = 180.0, seed: int = 0):
+    """一条亮度 ``amp``、粗细 ``sigma``（高斯标准差，行）可变的大致水平条纹，背景 25、噪声 σ=2。
+
+    返回 ``(灰度 float 图, 每列真值行号)``。默认参数下对比度约 180、半高宽约 7 行。
+    """
+    rng = np.random.default_rng(seed)
+    r = np.arange(h, dtype=np.float64)[:, None]
+    x = np.arange(w, dtype=np.float64)[None, :]
+    yc = h * 0.4 + 30.0 * np.sin(x / w * 2.0 * np.pi * 0.7)
+    g = 25.0 + amp * np.exp(-((r - yc) ** 2) / (2 * sigma**2)) + rng.normal(0, 2.0, (h, w))
+    return np.clip(g, 0, 255), yc[0]
+
+
 def make_project(tmp_path: Path, n: int = 3, h: int = 300, w: int = 800) -> Project:
     """在 ``tmp_path`` 下建一个 ``n`` 张合成图的项目（标注目录为空）。"""
     images = tmp_path / "images"

@@ -31,6 +31,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .params import AutoInitParams
+
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
 PROJECT_VERSION = 1
 
@@ -83,12 +85,14 @@ def load_project(path: str | Path) -> Project:
 
     if not data.get("images_dir"):
         raise ValueError(f"项目文件缺 images_dir：{path}")
+    settings = dict(data.get("settings") or {})
+    AutoInitParams.from_settings(settings)       # auto_init 写错键名或越界，在这里就报出来
     return Project(
         images_dir=r("images_dir"),
         labels_dir=r("labels_dir") or (r("images_dir").parent / "labels"),
         meta_dir=r("meta_dir"),
         reference_dir=r("reference_dir"),
-        settings=dict(data.get("settings") or {}),
+        settings=settings,
         include=list(data.get("include") or []),
         base_dir=base,
         path=path.resolve(),

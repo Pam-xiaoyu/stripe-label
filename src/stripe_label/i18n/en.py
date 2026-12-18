@@ -31,6 +31,7 @@ TEXTS = {
     "status_reviewed": "reviewed",
     # View corner hint
     "view_pos": "col {x} · y {y} · {z}×",
+    "profile_fit": "contrast {contrast:.0f} · FWHM {fwhm:.1f} px",
     "hint_no_selection": "no selection: L-drag in the main view",
     "hint_deleted": "deleted {n} cols (Ctrl+Z to undo)",
     "hint_invalidated": "invalidated {n} cols",
