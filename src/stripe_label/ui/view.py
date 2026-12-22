@@ -13,11 +13,11 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..core.doc import ImageDoc
-from ..core.edit import SRC_CUT, delete_point, drag_point, restore_invalid
+from ..core.edit import SRC_INVALID, delete_point, drag_point, restore_invalid
 from ..i18n import tr
 from . import theme
 from .geometry import (
-    ZOOM_STEP, ViewState, anchored_center, clamp_zoom, runs, visible_rect,
+    ZOOM_STEP, ViewState, anchored_center, clamp_zoom, visible_rect,
 )
 
 #: 左键按下后移动超过这个像素才算拖动框选，否则当作单击
@@ -27,6 +27,17 @@ _LUT = {
     1: np.clip((np.arange(256) / 255.0) ** 0.5 * 255, 0, 255).astype(np.uint8),   # 提亮暗部
     2: np.clip((np.arange(256) / 255.0) ** 1.8 * 255, 0, 255).astype(np.uint8),   # 压暗亮部
 }
+
+
+def _runs(mask: np.ndarray, x0: int, x1: int) -> list[tuple[int, int]]:
+    """mask 在 [x0, x1] 内为 True 的连续段 [(起, 止)]，止含。"""
+    seg = np.asarray(mask[x0 : x1 + 1], dtype=bool)
+    if not seg.any():
+        return []
+    d = np.diff(np.concatenate([[0], seg.view(np.int8), [0]]))
+    starts = np.flatnonzero(d == 1) + x0
+    ends = np.flatnonzero(d == -1) - 1 + x0
+    return list(zip(starts.tolist(), ends.tolist()))
 
 
 class StripeView(QWidget):
@@ -282,13 +293,9 @@ class StripeView(QWidget):
                 if dy and self.doc.selection is not None:
                     self.doc.shift_sel(dy)
                     self.doc_changed.emit()
-        elif kind == "select" and not self._drag["moved"]:
-            self.doc.selection = self._drag["before"]   # 单击不改变选区
-            self.selection_changed.emit()
-        elif kind in ("point", "point_new"):
-            # 控制点拖完了：两侧连线里插值来的列跟着这个点走
-            self.doc.relink_point(self._drag["x"])
-            self.doc_changed.emit()
+            elif kind == "select" and not self._drag["moved"]:
+                self.doc.selection = self._drag["before"]   # 单击不改变选区
+                self.selection_changed.emit()
         self._drag = {}
         self.update()
 
@@ -402,9 +409,9 @@ class StripeView(QWidget):
             x1, _ = self.cont_to_widget(float(b) + 1.0, 0.0)
             return QRectF(x0, y0, x1 - x0, h)
 
-        for a, b in runs(~np.isfinite(doc.st.y), vx0, vx1):
+        for a, b in _runs(doc.st.src == SRC_INVALID, vx0, vx1):
             p.fillRect(span_rect(a, b, 0.0, 4.0), QColor(theme.BAD))
-        for a, b in runs(doc.alerts_mask(), vx0, vx1):
+        for a, b in _runs(doc.alerts_mask(), vx0, vx1):
             p.fillRect(span_rect(a, b, 6.0, 3.0), QColor(theme.ALERT))
 
         # ---- 选区：列 sa..sb，占连续坐标 [sa, sb+1) ----
@@ -461,31 +468,26 @@ class StripeView(QWidget):
 
     def _draw_poly(self, p: QPainter, y: np.ndarray | None, color: QColor, width: int,
                    dashed: bool = False) -> None:
-        """画一条曲线。连续有效列各成一条折线，无效列处断开：
-        分开的几段中心线不连线；只有一列的段（还没连线的控制点）画成圆点。"""
         if y is None:
             return
         xa, _ = self.widget_to_img(0.0, 0.0)
         xb, _ = self.widget_to_img(float(self.width()), 0.0)
         x0 = max(0, int(np.floor(xa)) - 1)
         x1 = min(self.doc.W - 1, int(np.ceil(xb)) + 1)
+        xs = np.arange(x0, x1 + 1, dtype=np.float64)
+        ys = np.asarray(y[x0:x1 + 1], dtype=np.float64)
+        ok = np.isfinite(ys)
+        if ok.sum() < 2:
+            return
         z = self.zoom()
         w2, h2 = self.width() / 2, self.height() / 2
+        pts = QPolygonF([QPointF(float(a), float(b)) for a, b in zip(
+            w2 + (xs[ok] + 0.5 - self.view.cx) * z, h2 + (ys[ok] + 0.5 - self.view.cy) * z)])
         pen = QPen(color, width)
         if dashed:
             pen.setStyle(Qt.DashLine)
         p.setPen(pen)
-        for a, b in runs(np.isfinite(y), x0, x1):
-            xs = np.arange(a, b + 1, dtype=np.float64)
-            pts = QPolygonF([QPointF(float(u), float(v)) for u, v in zip(
-                w2 + (xs + 0.5 - self.view.cx) * z, h2 + (y[a:b + 1] + 0.5 - self.view.cy) * z)])
-            if b > a:
-                p.drawPolyline(pts)
-            else:
-                p.save()
-                p.setBrush(color)
-                p.drawEllipse(pts[0], float(width), float(width))
-                p.restore()
+        p.drawPolyline(pts)
 
 
 def _mark_invalid(st, m: np.ndarray) -> None:
@@ -493,5 +495,5 @@ def _mark_invalid(st, m: np.ndarray) -> None:
     st.y_prev[m] = st.y[m]
     st.y[m] = np.nan
     st.y_auto[m] = np.nan
-    st.src[m] = SRC_CUT
+    st.src[m] = SRC_INVALID
     st.pinned[m] = False

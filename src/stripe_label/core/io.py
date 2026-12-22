@@ -20,13 +20,11 @@ from pathlib import Path
 
 import numpy as np
 
-SRC_INVALID = 0    # 没有值：还没算出来、还没连线。可以由自动操作或连线填上
+SRC_INVALID = 0
 SRC_AUTO = 1
 SRC_MANUAL = 2
 SRC_INTERP = 3
-SRC_CUT = 4        # 人删掉的（断开、Delete、右键标无效）：连线、重算都不会把它填回来
-SRC_NAMES = {"invalid": SRC_INVALID, "auto": SRC_AUTO, "manual": SRC_MANUAL, "interp": SRC_INTERP,
-             "cut": SRC_CUT}
+SRC_NAMES = {"invalid": SRC_INVALID, "auto": SRC_AUTO, "manual": SRC_MANUAL, "interp": SRC_INTERP}
 
 
 class EmptyLabelError(ValueError):

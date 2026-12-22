@@ -28,7 +28,6 @@ If you leave an image with unsaved changes, they are saved automatically — it 
 - **The labeled range is the whole stripe**, including the straight parts on both sides. Only the leftmost 6 and the rightmost 7 columns are left out.
 - **Mark columns as invalid when no center can be seen**: completely covered by arc light or spatter, or the stripe really ends there. Invalid columns are stored as `-1` and are outside the valid range. When in doubt, do not mark them invalid.
 - **Automatic operations never overwrite values you set or control points.** If you make a mistake, press `Ctrl+Z`.
-- **Control points are automatically joined into a line, and every column the line crosses counts as labelled** — no need to label column by column. A new control point immediately connects to the control points on either side, and the links follow when you drag it. Where the stripe is broken, press `B` to cut just that link (section 4).
 - No stripe at the ends is normal: the stored range is the intent ("the whole stripe"), so the first and last valid columns may be narrower.
 
 ## 4. Fixing operations
@@ -37,9 +36,7 @@ If you leave an image with unsaved changes, they are saved automatically — it 
 |---|---|
 | A short span is off | Left-drag to select it → `F`: re-find the center near the current position in every column |
 | A few columns are wrong | `Ctrl+click` at the correct position: sets a control point (yellow dot) and locks that column |
-| A curve or corner is wrong as a whole | `Ctrl+click` 3–5 points along it → select the span → `I`: a smooth curve through the points (only the columns between the first and last point are filled) |
-| An image only has isolated points, not joined yet | Select → `I`: joins the control points into a line. A new point already connects to its neighbours by itself |
-| The stripe is broken; two stretches must not be joined | `Ctrl+click` a point at each end of the break → select the stretch in between → `B`: cuts only the link between those two points; both stay. Adding other points inside the cut does not rejoin it; to rejoin, select and press `I` |
+| A curve or corner is wrong as a whole | `Ctrl+click` 3–5 points along it → select the span → `I`: a smooth curve through the points |
 | Tracking lost over a span (the line follows a reflection or arc light) | `Ctrl+click` one correct spot → select the lost span → `Shift+F`: re-track from there |
 | There is no stripe in these columns | Right-drag across them, or select and press `Delete`. `Ctrl+right-drag` restores |
 | A whole span is shifted up or down | Select it → `Shift+↑/↓` (1 px) or `Ctrl+Shift+↑/↓` (0.1 px), or middle-drag inside the selection |

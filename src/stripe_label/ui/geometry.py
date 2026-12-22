@@ -15,8 +15,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import numpy as np
-
 ZOOM_MAX = 32.0             # 最大缩放（图像像素 : 控件逻辑像素）
 ZOOM_STEP = 1.25            # 每格滚轮的倍率
 
@@ -51,17 +49,3 @@ def visible_rect(state: ViewState, w: float, h: float) -> tuple[float, float, fl
     """控件 (0,0)-(w,h) 对应的图像连续坐标矩形 (x0, y0, x1, y1)。"""
     hw, hh = w / 2.0 / state.zoom, h / 2.0 / state.zoom
     return state.cx - hw, state.cy - hh, state.cx + hw, state.cy + hh
-
-
-def runs(mask, x0: int, x1: int) -> list[tuple[int, int]]:
-    """``mask`` 在 [x0, x1] 内为 True 的连续段 [(起, 止)]，止含。
-
-    画曲线时按它分段：一张图里分开的几段中心线各自成线，无效列处不连线。
-    """
-    seg = np.asarray(mask[x0 : x1 + 1], dtype=bool)
-    if not seg.any():
-        return []
-    d = np.diff(np.concatenate([[0], seg.view(np.int8), [0]]))
-    starts = np.flatnonzero(d == 1) + x0
-    ends = np.flatnonzero(d == -1) - 1 + x0
-    return list(zip(starts.tolist(), ends.tolist()))

@@ -6,12 +6,7 @@
 核心约定：**人工校正的值不会被自动操作覆盖。**
   - `pinned`（锁定列 = 控制点）：重算、重跟踪、换定义、沿用上一帧都跳过；
   - 平移的渐变过渡、平滑只作用于 auto 列；
-  - 选区内的显式编辑（平移、插值）会覆盖该列并记为 manual；
-  - 人删掉的列（`SRC_CUT`）不会被连线或重算填回来。
-
-连线：一张图的标注是一条（或几条）由控制点连成的线，线经过的列都算标了。
-新设的控制点自动和两侧的控制点连起来（`connect_point`），挪动控制点时两侧的连线跟着动
-（`relink_point`）；条纹断开的地方用 `cut_links` 只删掉那一段连线，两端的控制点保留。
+  - 选区内的显式编辑（平移、插值）会覆盖该列并记为 manual。
 """
 
 from __future__ import annotations
@@ -21,7 +16,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.signal import savgol_filter
 
 # 来源编码常量定义在 io.py；在这里再导出一次，调用方统一从本模块取
-from .io import SRC_AUTO, SRC_CUT, SRC_INTERP, SRC_INVALID, SRC_MANUAL  # noqa: F401
+from .io import SRC_AUTO, SRC_INTERP, SRC_INVALID, SRC_MANUAL  # noqa: F401
 
 UNDO_CAP = 300
 #: 常数段告警的最短长度（列）。全宽标注时两侧的直线段本来就是平的，
@@ -136,101 +131,6 @@ def set_point(st: LabelState, x: int, value: float, pin: bool = True) -> None:
     st.pinned[x] = bool(pin)
 
 
-# ---- 连线：控制点之间的线 ----
-
-def _links(st: LabelState) -> tuple[np.ndarray, np.ndarray]:
-    """全部控制点的列号，以及相邻控制点之间每条连线是否被人断开。"""
-    pins = np.flatnonzero(st.pinned & np.isfinite(st.y))
-    cut = np.array([bool((st.src[a + 1:b] == SRC_CUT).any()) for a, b in zip(pins[:-1], pins[1:])],
-                   dtype=bool)
-    return pins, cut
-
-
-def _chain_nodes(st: LabelState, a: int, b: int) -> np.ndarray:
-    """连线 (a, b) 所在的那条链上的全部控制点：沿相邻控制点延伸，断开处停。"""
-    pins, cut = _links(st)
-    i = int(np.flatnonzero((pins[:-1] == a) & (pins[1:] == b))[0])
-    lo = i
-    while lo > 0 and not cut[lo - 1]:
-        lo -= 1
-    hi = i
-    while hi < cut.size and not cut[hi]:
-        hi += 1
-    return pins[lo:hi + 1]
-
-
-def _fill_link(st: LabelState, a: int, b: int, codes: tuple[int, ...]) -> int:
-    """连线 (a, b) 中间来源在 ``codes`` 里的列，按所在链的控制点做单调三次插值重新取值。
-
-    两个控制点时就是直线。返回改动的列数。
-    """
-    m = np.zeros(st.W, dtype=bool)
-    m[a + 1:b] = True
-    m &= np.isin(st.src, codes) & ~st.pinned
-    xs = np.flatnonzero(m)
-    if xs.size == 0:
-        return 0
-    nodes = _chain_nodes(st, a, b)
-    if nodes.size < 2:
-        return 0
-    st.y[xs] = PchipInterpolator(nodes.astype(np.float64), st.y[nodes])(xs.astype(np.float64))
-    st.src[xs] = SRC_INTERP
-    return int(xs.size)
-
-
-def _neighbor_links(st: LabelState, x: int) -> list[tuple[int, int]]:
-    """控制点 x 与左右相邻控制点之间的连线（断开的不算）。"""
-    pins, cut = _links(st)
-    where = np.flatnonzero(pins == x)
-    if where.size == 0:
-        return []
-    i = int(where[0])
-    out = []
-    if i > 0 and not cut[i - 1]:
-        out.append((int(pins[i - 1]), x))
-    if i + 1 < pins.size and not cut[i]:
-        out.append((x, int(pins[i + 1])))
-    return out
-
-
-def connect_point(st: LabelState, x: int) -> int:
-    """新设了控制点 x 之后，把它和左右相邻的控制点连起来。
-
-    连线中间还没有值的列（`SRC_INVALID`）按这条链的控制点插值填上；已经有值的列不动
-    （量出来的比插出来的好）。连线里有人删掉的列（`SRC_CUT`）就不连——断开过的地方
-    不会因为别处加了一个点又接上。不压撤销，跟设点算同一步。返回填上的列数。
-    """
-    n = 0
-    for a, b in _neighbor_links(st, x):
-        n += _fill_link(st, a, b, (SRC_INVALID,))
-    return n
-
-
-def relink_point(st: LabelState, x: int) -> int:
-    """控制点 x 挪动之后，两侧连线里由插值来的列跟着重算。返回改动的列数。"""
-    n = 0
-    for a, b in _neighbor_links(st, x):
-        n += _fill_link(st, a, b, (SRC_INTERP,))
-    return n
-
-
-def cut_links(st: LabelState, cols: np.ndarray) -> int:
-    """断开：选区碰到的每一段连线（两个相邻控制点之间的线）整段删掉，两端的控制点保留。
-
-    中间的列标为无效并记 `SRC_CUT`。选区里没有任何连线时不动。返回断开的连线数。
-    """
-    pins, _cut = _links(st)
-    m = np.zeros(st.W, dtype=bool)
-    n = 0
-    for a, b in zip(pins[:-1].tolist(), pins[1:].tolist()):
-        if b - a > 1 and cols[a + 1:b].any():
-            m[a + 1:b] = True
-            n += 1
-    if n:
-        set_invalid(st, m)
-    return n
-
-
 def drag_point(st: LabelState, x: int, dy: float) -> bool:
     """拖动第 x 列的控制点（该列必须是锁定列）。
 
@@ -246,19 +146,14 @@ def drag_point(st: LabelState, x: int, dy: float) -> bool:
 
 
 def delete_point(st: LabelState, x: int) -> bool:
-    """删除第 x 列的控制点：回到自动值（有）；原来在一条连线中间的，这一列取连线的值；否则置无效。"""
+    """删除第 x 列的控制点：回到自动值（有）或置无效。"""
     x = int(np.clip(x, 0, st.W - 1))
     if not st.pinned[x]:
         return False
-    links = _neighbor_links(st, x)
     st.push_undo()
     st.pinned[x] = False
-    if (len(links) == 2 and 0 < x < st.W - 1
-            and np.isfinite(st.y[x - 1]) and np.isfinite(st.y[x + 1])):
-        st.src[x] = SRC_INTERP                     # 两侧本来是连着的：删掉这个点，两侧直接连起来
-        _fill_link(st, links[0][0], links[1][1], (SRC_INTERP,))
-    elif np.isfinite(st.y_auto[x]):
-        st.y[x] = st.y_auto[x]                     # 链的一头：这一列的值留着，只是不再是控制点
+    if np.isfinite(st.y_auto[x]):
+        st.y[x] = st.y_auto[x]
         st.src[x] = SRC_AUTO
     else:
         st.y[x] = np.nan
@@ -269,18 +164,17 @@ def delete_point(st: LabelState, x: int) -> bool:
 def interpolate_span(st: LabelState, cols: np.ndarray) -> bool:
     """选区内以锁定列为节点做单调三次插值（PCHIP），其余列记 interp。
 
-    只填第一个和最后一个控制点之间的列；选区里第一个点左边、最后一个点右边不动
-    （外推会飞出去）。节点少于 2 个不动。
+    节点少于 2 个不动。
     """
     nodes = np.flatnonzero(cols & st.pinned & np.isfinite(st.y))
     if nodes.size < 2:
         return False
     sel = np.flatnonzero(cols)
-    inner = sel[(~st.pinned[sel]) & (sel >= nodes[0]) & (sel <= nodes[-1])]
+    inner = sel[(~st.pinned[sel])]
     if inner.size == 0:
         return False
     st.push_undo()
-    f = PchipInterpolator(nodes.astype(np.float64), st.y[nodes])
+    f = PchipInterpolator(nodes.astype(np.float64), st.y[nodes], extrapolate=True)
     st.y[inner] = f(inner.astype(np.float64))
     st.src[inner] = SRC_INTERP
     return True
@@ -303,8 +197,7 @@ def apply_auto_values(st: LabelState, cols: np.ndarray, y_new: np.ndarray) -> No
     st.src[ok] = SRC_AUTO
     st.y[bad] = np.nan
     st.y_auto[bad] = np.nan
-    # 没算出来的列回到"没有值"；人删掉的列（CUT）仍然记着，别因为重算丢了"这里是断开的"
-    st.src[bad] = np.where(st.src[bad] == SRC_CUT, SRC_CUT, SRC_INVALID)
+    st.src[bad] = SRC_INVALID
 
 
 def smooth_span(st: LabelState, cols: np.ndarray, window: int = 9, order: int = 2) -> int:
@@ -351,7 +244,7 @@ def line_fill(st: LabelState, cols: np.ndarray) -> bool:
 
 
 def set_invalid(st: LabelState, cols: np.ndarray) -> int:
-    """把选区内的列标为无效（这些列不写入有效范围），记为人删掉的（`SRC_CUT`）。返回置无效的列数。"""
+    """把选区内的列标为无效（这些列不写入有效范围）。返回置无效的列数。"""
     m = cols & np.isfinite(st.y)
     if not m.any():
         return 0
@@ -359,14 +252,14 @@ def set_invalid(st: LabelState, cols: np.ndarray) -> int:
     st.y_prev[m] = st.y[m]
     st.y[m] = np.nan
     st.y_auto[m] = np.nan
-    st.src[m] = SRC_CUT
+    st.src[m] = SRC_INVALID
     st.pinned[m] = False
     return int(m.sum())
 
 
 def restore_invalid(st: LabelState, cols: np.ndarray) -> int:
     """把选区内此前被标无效的列恢复成之前的值（auto）。返回恢复的列数。"""
-    m = cols & ((st.src == SRC_INVALID) | (st.src == SRC_CUT)) & np.isfinite(st.y_prev)
+    m = cols & (st.src == SRC_INVALID) & np.isfinite(st.y_prev)
     if not m.any():
         return 0
     st.push_undo()

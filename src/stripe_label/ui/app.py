@@ -271,7 +271,6 @@ class MainWindow(DocActions, QMainWindow):
         sc("F", self.do_refit)
         sc("Shift+F", self.do_retrack)
         sc("I", self.do_interpolate)
-        sc("B", self.do_cut)
         sc("T", self.do_smooth)
         sc("L", self.do_line_fill)
         sc("V", self.do_invalid_toggle)

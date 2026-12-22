@@ -12,21 +12,17 @@ from stripe_label.core.autoinit import retrack, track
 from stripe_label.core.defs import BandFit, fit_at, prep_derivs, spread_of
 from stripe_label.core.edit import (
     SRC_AUTO,
-    SRC_CUT,
     SRC_INTERP,
     SRC_INVALID,
     SRC_MANUAL,
     LabelState,
     alerts,
     apply_auto_values,
-    connect_point,
     copy_previous,
-    cut_links,
     delete_point,
     drag_point,
     interpolate_span,
     line_fill,
-    relink_point,
     restore_invalid,
     set_invalid,
     set_point,
@@ -265,11 +261,6 @@ def test_interpolate_span_pchip() -> None:
     # 少于 2 个节点不动
     st2 = _state()
     assert not interpolate_span(st2, _sel(200, 40, 160))
-    # 只填第一个和最后一个控制点之间；选区里两头外面的列不外推
-    st3 = _points_only()                                  # 控制点在 40、80、150
-    assert interpolate_span(st3, _sel(200, 0, 199))        # 相当于全选后按 I
-    assert np.isfinite(st3.y[40:151]).all()
-    assert np.isnan(st3.y[:40]).all() and np.isnan(st3.y[151:]).all()
 
 
 def test_apply_auto_values_skips_pinned() -> None:
@@ -305,7 +296,7 @@ def test_line_fill_and_invalid_restore() -> None:
     st = _state()
     y_before = st.y.copy()
     n0 = set_invalid(st, _sel(200, 100, 150))
-    assert n0 == 50 and (st.src[100:150] == SRC_CUT).all()       # 人删掉的：记 cut，不会被连线填回来
+    assert n0 == 50 and (st.src[100:150] == SRC_INVALID).all()
     n = restore_invalid(st, _sel(200, 100, 150))
     assert n == 50
     assert np.allclose(st.y[100:150], y_before[100:150])
@@ -322,13 +313,14 @@ def test_line_fill_and_invalid_restore() -> None:
 def test_set_invalid_and_range() -> None:
     st = _state()
     n = set_invalid(st, _sel(200, 40, 60))
-    assert n == 20 and (st.src[40:60] == SRC_CUT).all()
+    assert n == 20 and (st.src[40:60] == SRC_INVALID).all()
     st.y_prev[50] = 999.0
     restore_invalid(st, _sel(200, 50, 51))
     assert st.y[50] == 999.0
     set_range(st, 30, 170)
-    assert (st.src[20:30] == SRC_CUT).all() and (st.src[171:180] == SRC_CUT).all()   # 范围外原来有值的列
-    assert (st.src[30:171] != SRC_CUT).all()
+    assert (st.src[:30] == SRC_INVALID).all()
+    assert (st.src[171:] == SRC_INVALID).all()
+    assert (st.src[30:171] != SRC_INVALID).all()
 
 
 def test_undo_redo_full_state() -> None:
@@ -343,88 +335,7 @@ def test_undo_redo_full_state() -> None:
     assert np.allclose(st.y, y0, equal_nan=True)
     assert (st.src == src0).all() and (st.pinned == pin0).all()
     assert st.redo() and st.redo() and st.redo()
-    assert st.y[90] == 77.0 and (st.src[30:35] == SRC_CUT).all()
-
-
-# ---- 连线：控制点之间的线 ----
-
-
-def _points_only(w: int = 200) -> LabelState:
-    """只有控制点、还没连线的状态（2118 那批图的样子）。"""
-    st = LabelState(w)
-    for x, v in ((40, 100.0), (80, 120.0), (150, 110.0)):
-        set_point(st, x, v)
-    return st
-
-
-def test_connect_point_fills_between_neighbours() -> None:
-    """新控制点和左右相邻的控制点连起来：中间没值的列按这条链的控制点插值填上。"""
-    st = _points_only()
-    set_point(st, 110, 118.0)
-    assert connect_point(st, 110) == (110 - 80 - 1) + (150 - 110 - 1)
-    assert (st.src[81:110] == SRC_INTERP).all() and (st.src[111:150] == SRC_INTERP).all()
-    assert np.isfinite(st.y[81:150]).all()
-    assert st.y[110] == 118.0 and st.pinned[110]                     # 控制点本身不变
-    assert 110.0 < st.y[95] < 120.0                                  # 链上的单调三次插值
-    assert np.isnan(st.y[:40]).all() and np.isnan(st.y[151:]).all()  # 链的两头不动
-    # 已经有值的列不动（量出来的比插出来的好）
-    st = _points_only()
-    st.y[60], st.src[60] = 105.0, SRC_AUTO
-    set_point(st, 70, 112.5)
-    assert connect_point(st, 70) == (70 - 40 - 2) + (80 - 70 - 1)        # 41..69 去掉第 60 列，再加 71..79
-    assert st.y[60] == 105.0 and st.src[60] == SRC_AUTO
-    assert st.src[59] == SRC_INTERP and st.src[61] == SRC_INTERP
-
-
-def test_cut_links_removes_only_that_link_and_stays_cut() -> None:
-    """断开只删两个相邻控制点之间的那一段线，两端的点保留；之后加别的点也不会把它接回来。"""
-    st = _points_only()
-    set_point(st, 110, 118.0)
-    connect_point(st, 110)
-    y_cut, src_cut = st.y[100], st.src.copy()
-    assert cut_links(st, _sel(200, 90, 95)) == 1
-    assert np.isnan(st.y[81:110]).all() and (st.src[81:110] == SRC_CUT).all()
-    assert np.isfinite(st.y[110:150]).all()                           # 另一段线还在
-    assert st.pinned[80] and st.pinned[110]
-    assert cut_links(st, _sel(200, 0, 20)) == 0                       # 选区里没有线：不动
-    # 在断开的那一段里再加一个点：两侧仍然是断开的
-    set_point(st, 95, 119.0)
-    assert connect_point(st, 95) == 0
-    assert np.isnan(st.y[81:95]).all() and np.isnan(st.y[96:110]).all()
-    # 重算没算出来的列，不会把"这里是断开的"丢掉
-    apply_auto_values(st, _sel(200, 85, 90), np.full(200, np.nan))
-    assert (st.src[85:90] == SRC_CUT).all()
-    # 撤销：断开、加点、重算三步都能退回去
-    for _ in range(3):
-        assert st.undo()
-    assert np.isclose(st.y[100], y_cut) and st.src[100] == src_cut[100]
-
-
-def test_relink_point_follows_drag() -> None:
-    """挪动控制点，两侧连线里插值出来的列跟着动；量出来的列不动。"""
-    st = _points_only()
-    set_point(st, 110, 118.0)
-    connect_point(st, 110)
-    y95 = st.y[95]
-    assert drag_point(st, 80, 10.0)
-    assert relink_point(st, 80) == 29                               # (80,110) 中间 29 列
-    assert st.y[95] > y95 + 4.0
-    st.y[105], st.src[105] = 117.0, SRC_MANUAL
-    drag_point(st, 80, -10.0)
-    relink_point(st, 80)
-    assert st.y[105] == 117.0
-
-
-def test_delete_point_joins_the_two_links() -> None:
-    """删掉连线中间的一个控制点：两侧直接连起来，这一列取连线上的值；删链头的点只是不再是控制点。"""
-    st = _points_only()
-    set_point(st, 110, 118.0)
-    connect_point(st, 110)
-    assert delete_point(st, 110)
-    assert not st.pinned[110] and st.src[110] == SRC_INTERP and np.isfinite(st.y[110])
-    assert (st.src[81:150] == SRC_INTERP).all()
-    assert delete_point(st, 150)
-    assert not st.pinned[150] and st.src[150] == SRC_AUTO and st.y[150] == 110.0
+    assert st.y[90] == 77.0 and (st.src[30:35] == SRC_INVALID).all()
 
 
 def test_copy_previous_finds_offset() -> None:

@@ -7,7 +7,7 @@ import numpy as np
 
 import stripe_label
 from stripe_label.core.doc import SPAN_MARGIN, open_document
-from stripe_label.core.edit import SRC_CUT, SRC_INTERP, SRC_INVALID, SRC_MANUAL
+from stripe_label.core.edit import SRC_INVALID, SRC_MANUAL
 from stripe_label.core.io import load_v2, save_v2
 from stripe_label.core.project import (
     Project, load_project, meta_path_for, save_project, scan_images,
@@ -45,7 +45,7 @@ def test_core_ops_and_save_paths(tmp_path: Path) -> None:
     assert doc.st.pinned[400] and doc.st.src[400] == SRC_MANUAL
     doc.selection = (200, 260)
     assert doc.delete_sel() == 61                            # Delete
-    assert (doc.st.src[200:261] == SRC_CUT).all()
+    assert (doc.st.src[200:261] == SRC_INVALID).all()
     assert doc.st.undo()                                     # Ctrl+Z
     assert np.allclose(doc.st.y[200:261], y0[200:261])
     doc.selection = (300, 360)
@@ -86,34 +86,6 @@ def test_open_document_keeps_stored_annotator(tmp_path: Path) -> None:
     del meta["annotator"]                                  # 没记标注人的旧元数据：退回项目设置
     again.meta_file.write_text(json.dumps(meta), encoding="utf-8")
     assert open_document(proj, imgs[0], 0, imgs, annotator="bob").annotator == "bob"
-
-
-def test_points_join_into_a_line_and_a_link_can_be_cut(tmp_path: Path) -> None:
-    """连线模型：控制点之间自动连成线并写进文件；条纹断开处只删那一段；断开记在元数据里，重开后还在。"""
-    proj = make_project(tmp_path)
-    imgs = scan_images(proj)
-    doc = open_document(proj, imgs[0], 0, imgs)
-    doc.st.y[:] = np.nan                                   # 从零开始：只有控制点
-    doc.st.src[:] = SRC_INVALID
-    t = truth()
-    for x in (100, 150, 200, 300, 400):
-        doc.set_point(x, float(t[x]))
-    assert np.isfinite(doc.st.y[100:401]).all()             # 新点自动和两侧的点连起来
-    filled = np.ones(doc.W, bool)
-    filled[[100, 150, 200, 300, 400]] = False
-    assert (doc.st.src[100:401][filled[100:401]] == SRC_INTERP).all()
-    doc.selection = (210, 290)                             # 200 和 300 之间断开
-    assert doc.cut_sel() == 1
-    assert np.isnan(doc.st.y[201:300]).all()
-    assert np.isfinite(doc.st.y[100:201]).all() and np.isfinite(doc.st.y[300:401]).all()
-    doc.save(reviewed=True)
-    again = open_document(proj, imgs[0], 0, imgs)
-    assert np.isnan(again.st.y[201:300]).all() and (again.st.src[201:300] == SRC_CUT).all()
-    again.set_point(250, float(t[250]))                     # 断开处再加点：不会把断开接上
-    assert np.isnan(again.st.y[201:250]).all() and np.isnan(again.st.y[251:300]).all()
-    again.selection = (200, 300)                            # 框选后按 I 才重新连上
-    assert again.interpolate_sel()
-    assert np.isfinite(again.st.y[201:300]).all()
 
 
 def test_full_width_file_with_undetected_ends_is_not_dirty_on_open(tmp_path: Path) -> None:
