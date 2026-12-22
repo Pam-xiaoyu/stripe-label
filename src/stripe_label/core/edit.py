@@ -6,7 +6,11 @@
 核心约定：**人工校正的值不会被自动操作覆盖。**
   - `pinned`（锁定列 = 控制点）：重算、重跟踪、换定义、沿用上一帧都跳过；
   - 平移的渐变过渡、平滑只作用于 auto 列；
-  - 选区内的显式编辑（平移、插值）会覆盖该列并记为 manual。
+  - 选区内的显式编辑（平移、插值）会覆盖该列并记为 manual；
+  - 人删掉的线（`SRC_CUT`）：画面上不再画、保存时不写入，自动操作也不会把它接回来。
+
+**显示的线就是标注**：线上经过、文件里还没有的列（两个有效列之间没被删掉的空列），保存时按显示的
+直线写入（`displayed_line`）；被人删掉的那一段例外。
 """
 
 from __future__ import annotations
@@ -16,7 +20,9 @@ from scipy.interpolate import PchipInterpolator
 from scipy.signal import savgol_filter
 
 # 来源编码常量定义在 io.py；在这里再导出一次，调用方统一从本模块取
-from .io import SRC_AUTO, SRC_INTERP, SRC_INVALID, SRC_MANUAL  # noqa: F401
+from .io import (  # noqa: F401
+    SRC_AUTO, SRC_CUT, SRC_INTERP, SRC_INVALID, SRC_LINE, SRC_MANUAL,
+)
 
 UNDO_CAP = 300
 #: 常数段告警的最短长度（列）。全宽标注时两侧的直线段本来就是平的，
@@ -197,7 +203,8 @@ def apply_auto_values(st: LabelState, cols: np.ndarray, y_new: np.ndarray) -> No
     st.src[ok] = SRC_AUTO
     st.y[bad] = np.nan
     st.y_auto[bad] = np.nan
-    st.src[bad] = SRC_INVALID
+    # 没算出来的列回到"没有值"；人删掉的线（CUT）仍然记着，别因为重算又接回来
+    st.src[bad] = np.where(st.src[bad] == SRC_CUT, SRC_CUT, SRC_INVALID)
 
 
 def smooth_span(st: LabelState, cols: np.ndarray, window: int = 9, order: int = 2) -> int:
@@ -244,22 +251,27 @@ def line_fill(st: LabelState, cols: np.ndarray) -> bool:
 
 
 def set_invalid(st: LabelState, cols: np.ndarray) -> int:
-    """把选区内的列标为无效（这些列不写入有效范围）。返回置无效的列数。"""
-    m = cols & np.isfinite(st.y)
+    """把选区内的线删掉，记为人删掉的（`SRC_CUT`）。返回删掉的列数。
+
+    有值的列记下原值（恢复用）并置无效；本来就没有值、只是被线跨过去的空列也记上——
+    不然画面上还会连过去、保存时还会写入。
+    """
+    m = cols & (st.src != SRC_CUT)
     if not m.any():
         return 0
     st.push_undo()
-    st.y_prev[m] = st.y[m]
+    had = m & np.isfinite(st.y)
+    st.y_prev[had] = st.y[had]
     st.y[m] = np.nan
     st.y_auto[m] = np.nan
-    st.src[m] = SRC_INVALID
+    st.src[m] = SRC_CUT
     st.pinned[m] = False
     return int(m.sum())
 
 
 def restore_invalid(st: LabelState, cols: np.ndarray) -> int:
-    """把选区内此前被标无效的列恢复成之前的值（auto）。返回恢复的列数。"""
-    m = cols & (st.src == SRC_INVALID) & np.isfinite(st.y_prev)
+    """把选区内此前被删掉的线恢复成之前的值（auto）。返回恢复的列数。"""
+    m = cols & ((st.src == SRC_INVALID) | (st.src == SRC_CUT)) & np.isfinite(st.y_prev)
     if not m.any():
         return 0
     st.push_undo()
@@ -315,6 +327,30 @@ def set_range(st: LabelState, x1: int, x2: int) -> None:
     inn = np.zeros(st.W, dtype=bool)
     inn[x1 : x2 + 1] = True
     restore_invalid(st, inn)
+
+
+# ---- 显示的线就是标注 ----
+
+def displayed_line(y: np.ndarray, src: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """显示的线：有效列的值，加上线上经过、没被删掉的空列（按两侧有效列连成的直线取值，记 `SRC_LINE`）。
+
+    两个有效列之间如果有人删掉的列（`SRC_CUT`），只有没被删掉的那几段算线经过——画面上就是
+    从有效列画到断开处为止。这些列没量过也没插值过，不算人工改动，纯自动值的标注保存后仍可重算。
+    返回 ``(y, src)`` 的新数组，不改原来的。画线和保存都用它，看到的就是存下的。
+    """
+    y = np.array(y, dtype=np.float64)
+    src = np.array(src, dtype=np.uint8)
+    v = np.flatnonzero(np.isfinite(y))
+    for a, b in zip(v[:-1].tolist(), v[1:].tolist()):
+        if b - a <= 1:
+            continue
+        free = np.flatnonzero(src[a + 1:b] != SRC_CUT) + a + 1      # 没被删掉的空列
+        if free.size == 0:
+            continue
+        t = (free - a) / (b - a)
+        y[free] = (1.0 - t) * y[a] + t * y[b]
+        src[free] = SRC_LINE
+    return y, src
 
 
 def alerts(

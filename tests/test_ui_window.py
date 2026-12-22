@@ -10,10 +10,12 @@ import numpy as np
 import pytest
 
 from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from stripe_label.core.doc import open_document
+from stripe_label.core.edit import SRC_CUT, displayed_line
 from stripe_label.core.project import load_project, scan_images
 from stripe_label.i18n import LANGUAGES, tr
 from stripe_label.ui.app import MainWindow
@@ -113,9 +115,25 @@ def test_delete_and_undo(win: MainWindow):
     y0 = doc.st.y.copy()
     doc.selection = (100, 150)
     win.do_delete()
-    assert (np.asarray(doc.st.src[100:151]) == 0).all()
+    assert (np.asarray(doc.st.src[100:151]) == SRC_CUT).all()
     win.do_undo()
     assert np.allclose(doc.st.y[100:151], y0[100:151])
+
+
+def test_ctrl_d_removes_the_selected_line(win: MainWindow):
+    """Ctrl+D：框选的那段线真的消失（记 cut，保存时不写入），别的线不动；Ctrl+Z 退回。"""
+    doc = win.doc
+    doc.selection = (100, 150)
+    bound = [s for s in win.findChildren(QShortcut)
+             if s.key().matches(QKeySequence("Ctrl+D")) == QKeySequence.SequenceMatch.ExactMatch]
+    assert len(bound) == 1 and bound[0].context() == Qt.WindowShortcut   # 快捷键登记在主窗口上
+    bound[0].activated.emit()                                            # 离屏测试里窗口不是活动窗口，直接触发
+    assert (np.asarray(doc.st.src[100:151]) == SRC_CUT).all() and np.isnan(doc.st.y[100:151]).all()
+    assert np.isfinite(doc.st.y[200:300]).all()
+    y_line, _ = displayed_line(doc.st.y, doc.st.src)
+    assert np.isnan(y_line[100:151]).all()
+    win.do_undo()
+    assert np.isfinite(doc.st.y[100:151]).all()
 
 
 def test_edit_shortcuts_ignored_while_busy(win: MainWindow):
@@ -123,7 +141,7 @@ def test_edit_shortcuts_ignored_while_busy(win: MainWindow):
     doc.selection = (100, 150)
     win.switch_to(1)
     win.do_delete()                            # 后台在忙：不响应
-    assert (np.asarray(doc.st.src[100:151]) != 0).all()
+    assert (np.asarray(doc.st.src[100:151]) != SRC_CUT).all()
     assert wait_idle(win)
     assert win.doc.index == 1
 

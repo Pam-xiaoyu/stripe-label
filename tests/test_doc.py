@@ -4,10 +4,11 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import stripe_label
 from stripe_label.core.doc import SPAN_MARGIN, open_document
-from stripe_label.core.edit import SRC_INVALID, SRC_MANUAL
+from stripe_label.core.edit import SRC_CUT, SRC_INVALID, SRC_LINE, SRC_MANUAL
 from stripe_label.core.io import load_v2, save_v2
 from stripe_label.core.project import (
     Project, load_project, meta_path_for, save_project, scan_images,
@@ -45,7 +46,7 @@ def test_core_ops_and_save_paths(tmp_path: Path) -> None:
     assert doc.st.pinned[400] and doc.st.src[400] == SRC_MANUAL
     doc.selection = (200, 260)
     assert doc.delete_sel() == 61                            # Delete
-    assert (doc.st.src[200:261] == SRC_INVALID).all()
+    assert (doc.st.src[200:261] == SRC_CUT).all()
     assert doc.st.undo()                                     # Ctrl+Z
     assert np.allclose(doc.st.y[200:261], y0[200:261])
     doc.selection = (300, 360)
@@ -86,6 +87,39 @@ def test_open_document_keeps_stored_annotator(tmp_path: Path) -> None:
     del meta["annotator"]                                  # 没记标注人的旧元数据：退回项目设置
     again.meta_file.write_text(json.dumps(meta), encoding="utf-8")
     assert open_document(proj, imgs[0], 0, imgs, annotator="bob").annotator == "bob"
+
+
+def test_saved_file_is_the_displayed_line(tmp_path: Path) -> None:
+    """显示的线就是标注：只有控制点时，点之间按显示的直线写进文件；
+    Ctrl+D 删掉的那一段不写，两侧到控制点的线还在，重开后还断着。"""
+    proj = make_project(tmp_path)
+    imgs = scan_images(proj)
+    doc = open_document(proj, imgs[0], 0, imgs)
+    doc.st.y[:] = np.nan
+    doc.st.src[:] = SRC_INVALID
+    for x, v in ((100, 100.0), (200, 120.0), (300, 110.0), (400, 130.0)):
+        doc.set_point(x, v)
+    assert np.isnan(doc.st.y[101:200]).all()                 # 内存里只有控制点，画面上连成折线
+
+    doc.selection = (220, 280)
+    assert doc.delete_sel() == 61                            # Ctrl+D：选中的这一段线删掉（本来就没有值，也要记上）
+    assert (doc.st.src[220:281] == SRC_CUT).all() and doc.st.pinned[200] and doc.st.pinned[300]
+
+    doc.save(reviewed=True)
+    y, _x1, _x2 = load_v2(proj.labels_dir / "img_0.txt", width=W)
+    assert np.isnan(y[:100]).all() and np.isnan(y[401:]).all()
+    assert np.isfinite(y[100:220]).all() and np.isfinite(y[281:401]).all()
+    assert np.isnan(y[220:281]).all()                        # 删掉的那段没写
+    assert y[150] == pytest.approx(110.0, abs=0.011) and y[350] == pytest.approx(120.0, abs=0.011)   # 显示的直线
+    meta = json.loads(meta_path_for(proj, imgs[0]).read_text(encoding="utf-8"))
+    src = np.zeros(W, np.uint8)
+    for a, b, c in meta["src"]:
+        src[a:b] = c
+    assert src[150] == SRC_LINE and src[150] != SRC_MANUAL and (src[220:281] == SRC_CUT).all()
+
+    again = open_document(proj, imgs[0], 0, imgs)
+    assert np.isnan(again.st.y[220:281]).all() and (again.st.src[220:281] == SRC_CUT).all()
+    assert np.isfinite(again.st.y[201:220]).all() and np.isfinite(again.st.y[281:300]).all()
 
 
 def test_full_width_file_with_undetected_ends_is_not_dirty_on_open(tmp_path: Path) -> None:

@@ -33,7 +33,7 @@ TEXTS = {
     "view_pos": "col {x} · y {y} · {z}×",
     "profile_fit": "contrast {contrast:.0f} · FWHM {fwhm:.1f} px",
     "hint_no_selection": "no selection: L-drag in the main view",
-    "hint_deleted": "deleted {n} cols (Ctrl+Z to undo)",
+    "hint_deleted": "line removed ({n} cols, Ctrl+Z to undo)",
     "hint_invalidated": "invalidated {n} cols",
     "hint_restored": "restored {n} cols",
     "hint_copied": "copied previous frame ({n} cols differ >2px)",
@@ -148,7 +148,7 @@ TEXTS = {
         "<tr><td>a few columns wrong</td><td><b>Ctrl+click</b> at the correct position</td></tr>"
         "<tr><td>an arc is mis-shaped</td><td>Ctrl+click 3–5 points along it → select → <b>I</b> (smooth curve)</td></tr>"
         "<tr><td>a span lost tracking</td><td>Ctrl+click a correct spot → select the bad span → <b>Shift+F</b> retrack from it</td></tr>"
-        "<tr><td>a span is unwanted</td><td>select → <b>Del</b> (=invalid; Ctrl+Z to undo)</td></tr>"
+        "<tr><td>the stripe is broken; this stretch of line is unwanted</td><td>select the stretch → <b>Ctrl+D</b> (or <b>Del</b>): the line really disappears — not drawn, not written; Ctrl+Z to undo</td></tr>"
         "<tr><td>oops</td><td><b>Ctrl+Z / Ctrl+Y</b></td></tr>"
         "</table>"
         "<p><b>③ Accept</b>: <b>Space</b>. If there are alerts the first press just jumps to one; press again to save and move on.</p>"
@@ -166,8 +166,10 @@ TEXTS = {
         "<li>D/A next/previous; U next pending; click the file list to jump; Ctrl+S save only</li>"
         "</ul>"
         "<h3>Convention</h3>"
+        "<p><b>The displayed line is the label</b>: every column the line crosses is written to the file on save; "
+        "a line removed with Ctrl+D / Del / R-drag is neither written nor drawn.</p>"
         "<p>Automatic operations (refit, retrack, copy previous, extend) never overwrite "
-        "manually set values or pinned points; edited columns are marked manual, "
-        "automatic ones auto — all per-column in the metadata.</p>"
+        "manually set values or pinned points and never rejoin a removed line; edited columns are marked manual, "
+        "automatic ones auto, removed ones cut — all per-column in the metadata.</p>"
     ),
 }

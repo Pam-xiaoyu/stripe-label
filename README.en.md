@@ -79,7 +79,7 @@ left alone) — useful once at the start, before fixing image by image. The in-p
 | A few columns are wrong | `Ctrl+click` at the correct position |
 | A curve has the wrong shape | `Ctrl+click` 3–5 points along it → select → `I` (smooth curve through the points) |
 | Tracking lost over a span | `Ctrl+click` one correct spot → select the span → `Shift+F` (re-track from there) |
-| Drop a whole span | Select it → `Delete` (marks it invalid) |
+| The stripe is broken; this stretch of line is unwanted | Select the stretch → `Ctrl+D` (or `Delete`): the line really disappears — not drawn, not written to the file |
 | Move the selected span | `Shift+↑/↓` 1 px; `Ctrl+Shift+↑/↓` 0.1 px; middle-drag inside the selection |
 | Mark invalid / restore | Right-drag / `Ctrl+right-drag`; `V` toggles the selection between invalid and restored |
 | Copy the previous image | `C` |
@@ -88,7 +88,8 @@ left alone) — useful once at the start, before fixing image by image. The in-p
 | Move between images | `D` / `A` next / previous; `U` next unreviewed; click the file list |
 | More | `N` next alert; `T` smooth the selection; `L` straight line between its ends; `G` cycle brightness; `O` show the reference labels; `K` reference lines of the other two definitions |
 
-Automatic operations (refit, re-track, copy previous, extend) never overwrite values you set by hand or control points.
+**The displayed line is the label**: every column the line crosses is written to the file on save; a removed line is not.
+Automatic operations (refit, re-track, copy previous, extend) never overwrite values you set by hand or control points, and never rejoin a removed line.
 
 ## Output format
 
@@ -99,7 +100,7 @@ An image `images/a/b/c.jpg` maps to two files:
   `# key: value` comments.
 - `labels/_meta/a/b/c.json`: metadata. `reviewed`, `annotator`, `tool_version`, `span` (the labeled range `[x1, x2]`),
   `pinned` (columns with control points), `src` (where each column came from, run-length encoded as
-  `[start, end, code]`: 0 invalid / 1 automatic / 2 manual / 3 interpolated).
+  `[start, end, code]`: 0 invalid / 1 automatic / 2 manual / 3 interpolated / 4 removed line).
 
 Reading a label:
 

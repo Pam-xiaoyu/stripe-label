@@ -275,6 +275,7 @@ class MainWindow(DocActions, QMainWindow):
         sc("L", self.do_line_fill)
         sc("V", self.do_invalid_toggle)
         sc("Del", self.do_delete)
+        sc("Ctrl+D", self.do_delete)                 # 选中的这段线真的消失：不画、不写入
         sc("Ctrl+Z", self.do_undo)
         sc("Ctrl+Y", self.do_redo)
         sc("[", lambda: self.do_shift_sel(-1.0))

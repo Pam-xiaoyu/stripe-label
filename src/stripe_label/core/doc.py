@@ -25,6 +25,7 @@ from .edit import (
     alerts,
     apply_auto_values,
     copy_previous,
+    displayed_line,
     interpolate_span,
     line_fill,
     restore_invalid,
@@ -142,7 +143,7 @@ class ImageDoc:
         if m is None:
             self.status = "no_selection"
             return 0
-        if (self.st.src[m] != SRC_INVALID).any():
+        if np.isfinite(self.st.y[m]).any():
             n = set_invalid(self.st, m)
             self.status = "invalidated"
         else:
@@ -308,15 +309,17 @@ class ImageDoc:
         want_reviewed = bool(self.st.reviewed if reviewed is None else reviewed)
         extra = {"annotator": self.annotator, "tool_version": __version__,
                  "span": [int(self.span[0]), int(self.span[1])]}
+        # 显示的线就是标注：线上经过、还没有值的列按显示的直线写入；人删掉的那一段不写
+        y_save, src_save = displayed_line(self.st.y, self.st.src)
         try:
-            save_v2(self.label_file, self.st.y, comment=comment)
-            save_meta(self.label_file, self.meta_file, self.st.src, self.st.pinned, self.st.defn,
+            save_v2(self.label_file, y_save, comment=comment)
+            save_meta(self.label_file, self.meta_file, src_save, self.st.pinned, self.st.defn,
                       reviewed=want_reviewed, extra=extra)
         except OSError:
             # 写不进标注目录（只读、被占用、权限……）：先把这份标注暂存到恢复目录，再把错误抛给调用方
             self.recovery_path = save_recovery_copy(
-                self.project, self.label_file, self.meta_file, self.st.y, comment,
-                self.st.src, self.st.pinned, self.st.defn, want_reviewed, extra)
+                self.project, self.label_file, self.meta_file, y_save, comment,
+                src_save, self.st.pinned, self.st.defn, want_reviewed, extra)
             raise
         self.recovery_path = None
         discard_recovery_copy(self.project, self.label_file)   # 已经正常保存，暂存副本不要再提示恢复

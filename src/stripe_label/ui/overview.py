@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..core.doc import ImageDoc
+from ..core.edit import displayed_line
 from . import theme
 from .geometry import ViewState, visible_rect
 
@@ -75,8 +76,9 @@ class OverviewPanel(QWidget):
         p.setBrush(Qt.NoBrush)
         p.drawRect(QRectF(0.5, 0.5, w_thumb - 1.0, Hp - 1.0))
         p.setPen(QPen(QColor(theme.LINE), 1))
-        # 标注坐标是像素下标：+0.5 换到像素中心再映射到缩略图
-        p.drawPolyline(self._polyline(doc.st.y, W, lambda x, yy: ((x + 0.5) * sx, (yy + 0.5) * sy)))
+        # 标注坐标是像素下标：+0.5 换到像素中心再映射到缩略图；画的是保存时写入的那条线
+        self._draw_curve(p, displayed_line(doc.st.y, doc.st.src)[0], W,
+                         lambda x, yy: ((x + 0.5) * sx, (yy + 0.5) * sy))
 
         # ---- 主视图此刻看到的范围：框外压暗，白框标出 ----
         whole = rect.width() >= w_thumb - 0.5 and rect.height() >= Hp - 0.5
@@ -107,9 +109,9 @@ class OverviewPanel(QWidget):
 
         if doc.prev_y is not None and self.view.view.show_prev:
             p.setPen(QPen(QColor(theme.PREV), 1))
-            p.drawPolyline(self._polyline(doc.prev_y, W, curve))
+            self._draw_curve(p, doc.prev_y, W, curve)
         p.setPen(QPen(QColor(theme.LINE), 1))
-        p.drawPolyline(self._polyline(doc.st.y, W, curve))
+        self._draw_curve(p, displayed_line(doc.st.y, doc.st.src)[0], W, curve)
         p.setPen(QPen(QColor(theme.ALERT), 1))
         for x in np.flatnonzero(doc.alerts_mask()):
             cx, _ = curve(x, vlo)
@@ -120,12 +122,32 @@ class OverviewPanel(QWidget):
         p.end()
 
     @staticmethod
-    def _polyline(y: np.ndarray, W: int, map_fn) -> QPolygonF:
+    def _polylines(y: np.ndarray | None, W: int, map_fn) -> list[QPolygonF]:
+        """有值的列连成的折线：每一段连续有值的列一条（传入的是 ``displayed_line`` 算好的线）。"""
+        if y is None:
+            return []
         step = max(1, W // 640)
         xs = np.arange(0, W, step, dtype=np.float64)
         ys = np.asarray(y[0:W:step], dtype=np.float64)
         ok = np.isfinite(ys)
-        return QPolygonF([QPointF(*map_fn(float(a), float(b))) for a, b in zip(xs[ok], ys[ok])])
+        if not ok.any():
+            return []
+        d = np.diff(np.concatenate([[0], ok.view(np.int8), [0]]))
+        return [QPolygonF([QPointF(*map_fn(float(xs[i]), float(ys[i]))) for i in range(a, b)])
+                for a, b in zip(np.flatnonzero(d == 1).tolist(), np.flatnonzero(d == -1).tolist())]
+
+    @classmethod
+    def _draw_curve(cls, p: QPainter, y: np.ndarray | None, W: int, map_fn) -> None:
+        """用当前画笔画整条曲线；只剩一列的那一段画成小圆点。"""
+        polys = cls._polylines(y, W, map_fn)
+        for poly in polys:
+            if poly.size() > 1:
+                p.drawPolyline(poly)
+            elif len(polys) > 1:
+                p.save()
+                p.setBrush(p.pen().color())
+                p.drawEllipse(poly[0], 1.5, 1.5)
+                p.restore()
 
     # ---- 鼠标：单击或按住拖动，把主视图移到指的位置 ----
 

@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..core.doc import ImageDoc
-from ..core.edit import SRC_INVALID, delete_point, drag_point, restore_invalid
+from ..core.edit import SRC_CUT, delete_point, displayed_line, drag_point, restore_invalid
 from ..i18n import tr
 from . import theme
 from .geometry import (
@@ -328,7 +328,7 @@ class StripeView(QWidget):
                 st.push_undo()
                 self._drag["first"] = m.copy()
             else:
-                m &= ~self._drag["first"] & np.isfinite(st.y)
+                m &= ~self._drag["first"] & (st.src != SRC_CUT)     # 这一笔里还没删到的列（包括没有值的空列）
                 if not m.any():
                     return
                 self._drag["first"] |= m
@@ -409,7 +409,7 @@ class StripeView(QWidget):
             x1, _ = self.cont_to_widget(float(b) + 1.0, 0.0)
             return QRectF(x0, y0, x1 - x0, h)
 
-        for a, b in _runs(doc.st.src == SRC_INVALID, vx0, vx1):
+        for a, b in _runs(~np.isfinite(doc.st.y), vx0, vx1):
             p.fillRect(span_rect(a, b, 0.0, 4.0), QColor(theme.BAD))
         for a, b in _runs(doc.alerts_mask(), vx0, vx1):
             p.fillRect(span_rect(a, b, 6.0, 3.0), QColor(theme.ALERT))
@@ -438,7 +438,9 @@ class StripeView(QWidget):
         if dy and doc.selection is not None:
             ys = ys.copy()
             ys[doc.selection[0]:doc.selection[1] + 1] += dy
-        self._draw_poly(p, ys, QColor(theme.LINE), 2)
+        # 显示的线就是标注：画出来的这条线就是保存时写进文件的那条
+        y_line, _ = displayed_line(ys, doc.st.src)
+        self._draw_line(p, y_line, QColor(theme.LINE), 2)
 
         # ---- 控制点 ----
         p.setPen(QPen(QColor(theme.PIN), 1))
@@ -489,11 +491,34 @@ class StripeView(QWidget):
         p.setPen(pen)
         p.drawPolyline(pts)
 
+    def _draw_line(self, p: QPainter, y: np.ndarray, color: QColor, width: int) -> None:
+        """画当前的标注线——就是保存时写入的那条线（``displayed_line`` 算好的）：
+        连续有值的列各成一条折线，人删掉的地方断开；只剩一列的画成圆点。"""
+        xa, _ = self.widget_to_img(0.0, 0.0)
+        xb, _ = self.widget_to_img(float(self.width()), 0.0)
+        x0 = max(0, int(np.floor(xa)) - 1)
+        x1 = min(self.doc.W - 1, int(np.ceil(xb)) + 1)
+        xs = np.arange(x0, x1 + 1, dtype=np.float64)
+        ys = np.asarray(y[x0:x1 + 1], dtype=np.float64)
+        z = self.zoom()
+        w2, h2 = self.width() / 2, self.height() / 2
+        p.setPen(QPen(color, width))
+        for a, b in _runs(np.isfinite(ys), 0, int(xs.size) - 1):
+            pts = QPolygonF([QPointF(float(u), float(v)) for u, v in zip(
+                w2 + (xs[a:b + 1] + 0.5 - self.view.cx) * z, h2 + (ys[a:b + 1] + 0.5 - self.view.cy) * z)])
+            if b > a:
+                p.drawPolyline(pts)
+            else:
+                p.save()
+                p.setBrush(color)
+                p.drawEllipse(pts[0], float(width), float(width))
+                p.restore()
+
 
 def _mark_invalid(st, m: np.ndarray) -> None:
-    """把掩码 m 内的列标为无效（记住原值以便恢复）。"""
+    """把掩码 m 内的线删掉（记住原值以便恢复）。"""
     st.y_prev[m] = st.y[m]
     st.y[m] = np.nan
     st.y_auto[m] = np.nan
-    st.src[m] = SRC_INVALID
+    st.src[m] = SRC_CUT
     st.pinned[m] = False

@@ -26,7 +26,8 @@ If you leave an image with unsaved changes, they are saved automatically — it 
 
 - **The centerline is the midpoint at half maximum**: in each column, find the two half-maximum crossings of the bright band and take their midpoint. For a full, symmetric stripe this is the geometric center; a saturated flat top does not matter.
 - **The labeled range is the whole stripe**, including the straight parts on both sides. Only the leftmost 6 and the rightmost 7 columns are left out.
-- **Mark columns as invalid when no center can be seen**: completely covered by arc light or spatter, or the stripe really ends there. Invalid columns are stored as `-1` and are outside the valid range. When in doubt, do not mark them invalid.
+- **Remove the line where no center can be seen**: completely covered by arc light or spatter, or the stripe really ends there. Select the stretch and press `Ctrl+D` (or `Delete`, or right-drag across it): the line really disappears — no longer drawn, stored as `-1`. When in doubt, do not remove it.
+- **The displayed line is the label**: every column the line crosses is written to the file on save; a removed line is not written and not drawn, and stays removed after reopening.
 - **Automatic operations never overwrite values you set or control points.** If you make a mistake, press `Ctrl+Z`.
 - No stripe at the ends is normal: the stored range is the intent ("the whole stripe"), so the first and last valid columns may be narrower.
 
@@ -38,7 +39,7 @@ If you leave an image with unsaved changes, they are saved automatically — it 
 | A few columns are wrong | `Ctrl+click` at the correct position: sets a control point (yellow dot) and locks that column |
 | A curve or corner is wrong as a whole | `Ctrl+click` 3–5 points along it → select the span → `I`: a smooth curve through the points |
 | Tracking lost over a span (the line follows a reflection or arc light) | `Ctrl+click` one correct spot → select the lost span → `Shift+F`: re-track from there |
-| There is no stripe in these columns | Right-drag across them, or select and press `Delete`. `Ctrl+right-drag` restores |
+| The stripe is broken; this stretch of line is unwanted | Select the stretch → `Ctrl+D` (or `Delete`, or right-drag across it): the line really disappears — not drawn, not written to the file. `Ctrl+right-drag` or `Ctrl+Z` restores it |
 | A whole span is shifted up or down | Select it → `Shift+↑/↓` (1 px) or `Ctrl+Shift+↑/↓` (0.1 px), or middle-drag inside the selection |
 | Almost the same as the previous image | `C`: copy the previous label; columns that differ a lot are highlighted in yellow |
 | Only part of the stripe is labeled | `E`: extend to the whole stripe |

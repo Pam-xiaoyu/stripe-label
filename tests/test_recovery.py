@@ -9,9 +9,12 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+import numpy as np
+
 from stripe_label.core import io as lio
 from stripe_label.core import recovery as rec
 from stripe_label.core.doc import ImageDoc, open_document
+from stripe_label.core.edit import displayed_line
 from stripe_label.core.project import Project, dir_writable, load_project, save_project, scan_images
 from stripe_label.i18n import set_language, tr
 from stripe_label.ui import app as appmod
@@ -70,7 +73,9 @@ def test_failed_save_leaves_a_recovery_copy_then_restores(tmp_path: Path, qapp, 
     pend = rec.pending_recovery(proj, proj.labels_dir)
     assert len(pend) == 1 and pend[0].label == doc.label_file and pend[0].meta == doc.meta_file
     saved_y, saved_ok = lio.parse_annotation(pend[0].txt, width=doc.W)
-    assert saved_y[400] == pytest.approx(float(doc.st.y[400]), abs=0.006) and saved_ok.sum() == doc.st.valid_cols().size   # 文件里是两位小数
+    assert saved_y[400] == pytest.approx(float(doc.st.y[400]), abs=0.006)   # 文件里是两位小数
+    y_line, _src = displayed_line(doc.st.y, doc.st.src)
+    assert (saved_ok == np.isfinite(y_line)).all()                          # 写进去的是显示的线
     meta = json.loads(pend[0].js.read_text(encoding="utf-8"))
     assert meta["reviewed"] is True and 400 in meta["pinned"] and meta["annotator"] == "tester"
 

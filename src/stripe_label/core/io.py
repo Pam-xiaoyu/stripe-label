@@ -24,7 +24,10 @@ SRC_INVALID = 0
 SRC_AUTO = 1
 SRC_MANUAL = 2
 SRC_INTERP = 3
-SRC_NAMES = {"invalid": SRC_INVALID, "auto": SRC_AUTO, "manual": SRC_MANUAL, "interp": SRC_INTERP}
+SRC_CUT = 4        # 人删掉的线（Ctrl+D、Delete、右键拖过）：不画、不写入，也不会被自动操作接回来
+SRC_LINE = 5       # 显示的线经过的列：没量过也没插值过，保存时按显示的直线写入
+SRC_NAMES = {"invalid": SRC_INVALID, "auto": SRC_AUTO, "manual": SRC_MANUAL, "interp": SRC_INTERP,
+             "cut": SRC_CUT, "line": SRC_LINE}
 
 
 class EmptyLabelError(ValueError):

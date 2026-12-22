@@ -219,3 +219,37 @@ def test_line_color_is_distinct_from_gray():
     """渲染对齐测试靠颜色把标注线和亮带分开：线色必须明显偏绿。"""
     r, g, b = _rgb(theme.LINE)
     assert g - r > 60 and g - b > 15
+
+
+def _is_line(col: np.ndarray) -> np.ndarray:
+    """一列渲染像素里哪些行是标注线（含抗锯齿的过渡色）。"""
+    c = col.astype(float)
+    return (c[:, 1] - c[:, 0] > 30) & (c[:, 1] - c[:, 2] > 8)
+
+
+def _has_line(arr: np.ndarray, view: StripeView, x: int) -> bool:
+    return bool(_is_line(arr[:, int(round(view.img_to_widget(x, 0.0)[0])), :]).any())
+
+
+def test_line_is_drawn_across_empty_columns_and_breaks_only_where_removed(scene):
+    """显示的线就是标注：没值的空列上线照常连过去（原来的样子）；
+    删掉的那一段线不再画，两侧到有效列的线还在。"""
+    view, doc = scene
+    truth = doc.st.y.copy()
+    doc.st.y[:] = np.nan
+    doc.st.src[:] = 0
+    doc.st.y[100:200] = truth[100:200]
+    doc.st.y[300:400] = truth[300:400] + 40.0
+    view.show()
+    view._zoom_inited = True
+    view.fit()
+    QApplication_instance().processEvents()
+    arr = _render(view)
+    assert all(_has_line(arr, view, x) for x in (150, 220, 250, 280, 350))   # 200..299 是空列，线连过去
+
+    doc.selection = (240, 260)                                                # Ctrl+D 的效果
+    assert doc.delete_sel() == 21
+    QApplication_instance().processEvents()
+    arr = _render(view)
+    assert not any(_has_line(arr, view, x) for x in range(241, 260, 3))      # 删掉的那段没有了
+    assert all(_has_line(arr, view, x) for x in (220, 230, 265, 280))         # 两侧到有效列的线还在

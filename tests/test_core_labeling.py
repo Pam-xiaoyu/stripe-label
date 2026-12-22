@@ -12,14 +12,17 @@ from stripe_label.core.autoinit import retrack, track
 from stripe_label.core.defs import BandFit, fit_at, prep_derivs, spread_of
 from stripe_label.core.edit import (
     SRC_AUTO,
+    SRC_CUT,
     SRC_INTERP,
     SRC_INVALID,
+    SRC_LINE,
     SRC_MANUAL,
     LabelState,
     alerts,
     apply_auto_values,
     copy_previous,
     delete_point,
+    displayed_line,
     drag_point,
     interpolate_span,
     line_fill,
@@ -296,7 +299,7 @@ def test_line_fill_and_invalid_restore() -> None:
     st = _state()
     y_before = st.y.copy()
     n0 = set_invalid(st, _sel(200, 100, 150))
-    assert n0 == 50 and (st.src[100:150] == SRC_INVALID).all()
+    assert n0 == 50 and (st.src[100:150] == SRC_CUT).all()       # 人删掉的线：记 cut
     n = restore_invalid(st, _sel(200, 100, 150))
     assert n == 50
     assert np.allclose(st.y[100:150], y_before[100:150])
@@ -313,14 +316,13 @@ def test_line_fill_and_invalid_restore() -> None:
 def test_set_invalid_and_range() -> None:
     st = _state()
     n = set_invalid(st, _sel(200, 40, 60))
-    assert n == 20 and (st.src[40:60] == SRC_INVALID).all()
+    assert n == 20 and (st.src[40:60] == SRC_CUT).all()
     st.y_prev[50] = 999.0
     restore_invalid(st, _sel(200, 50, 51))
     assert st.y[50] == 999.0
     set_range(st, 30, 170)
-    assert (st.src[:30] == SRC_INVALID).all()
-    assert (st.src[171:] == SRC_INVALID).all()
-    assert (st.src[30:171] != SRC_INVALID).all()
+    assert (st.src[20:30] == SRC_CUT).all() and (st.src[171:180] == SRC_CUT).all()   # 范围外原来有值的列
+    assert (st.src[30:171] != SRC_CUT).all()
 
 
 def test_undo_redo_full_state() -> None:
@@ -335,7 +337,25 @@ def test_undo_redo_full_state() -> None:
     assert np.allclose(st.y, y0, equal_nan=True)
     assert (st.src == src0).all() and (st.pinned == pin0).all()
     assert st.redo() and st.redo() and st.redo()
-    assert st.y[90] == 77.0 and (st.src[30:35] == SRC_INVALID).all()
+    assert st.y[90] == 77.0 and (st.src[30:35] == SRC_CUT).all()
+
+
+def test_displayed_line_is_what_gets_saved() -> None:
+    """显示的线就是标注：没删掉的空列按显示的直线写入（记 line）；删掉的那一段保持无效。"""
+    st = LabelState(200)
+    for x, v in ((40, 100.0), (140, 120.0)):             # 只有两个控制点，中间是空的：显示时连成直线
+        set_point(st, x, v)
+    y, src = displayed_line(st.y, st.src)
+    assert np.isfinite(y[40:141]).all() and (src[41:140] == SRC_LINE).all()
+    assert y[90] == pytest.approx(110.0) and src[40] == SRC_MANUAL and src[90] == SRC_LINE
+    assert np.isnan(y[:40]).all() and np.isnan(y[141:]).all()
+    assert np.isnan(st.y[41:140]).all()                  # 不改内存里的状态
+    st.src[100:110] = SRC_CUT                            # 中间一段被人删掉：线在这里断开，两边照常
+    st.y[100:110] = np.nan
+    y, src = displayed_line(st.y, st.src)
+    assert np.isnan(y[100:110]).all() and (src[100:110] == SRC_CUT).all()
+    assert np.isfinite(y[41:100]).all() and np.isfinite(y[110:140]).all()
+    assert y[99] == pytest.approx(111.8) and y[110] == pytest.approx(114.0)   # 两侧仍是那条直线上的值
 
 
 def test_copy_previous_finds_offset() -> None:
