@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from stripe_label.core.doc import open_document
+from stripe_label.core.edit import SRC_CUT
 from stripe_label.core.project import load_project, scan_images
 from stripe_label.i18n import LANGUAGES, tr
 from stripe_label.ui.app import MainWindow
@@ -113,9 +114,23 @@ def test_delete_and_undo(win: MainWindow):
     y0 = doc.st.y.copy()
     doc.selection = (100, 150)
     win.do_delete()
-    assert (np.asarray(doc.st.src[100:151]) == 0).all()
+    assert (np.asarray(doc.st.src[100:151]) == SRC_CUT).all()
     win.do_undo()
     assert np.allclose(doc.st.y[100:151], y0[100:151])
+
+
+def test_cut_breaks_only_the_touched_link(win: MainWindow):
+    """B：选区碰到的那一段连线删掉，两端的控制点保留，别的连线不动；Ctrl+Z 退回。"""
+    doc = win.doc
+    for x in (200, 300, 500):
+        doc.set_point(x, float(doc.st.y[x]))
+    doc.selection = (350, 400)
+    win.do_cut()
+    assert np.isnan(doc.st.y[301:500]).all() and (np.asarray(doc.st.src[301:500]) == SRC_CUT).all()
+    assert doc.st.pinned[300] and doc.st.pinned[500]
+    assert np.isfinite(doc.st.y[201:300]).all()
+    win.do_undo()
+    assert np.isfinite(doc.st.y[301:500]).all()
 
 
 def test_edit_shortcuts_ignored_while_busy(win: MainWindow):
@@ -123,7 +138,7 @@ def test_edit_shortcuts_ignored_while_busy(win: MainWindow):
     doc.selection = (100, 150)
     win.switch_to(1)
     win.do_delete()                            # 后台在忙：不响应
-    assert (np.asarray(doc.st.src[100:151]) != 0).all()
+    assert (np.asarray(doc.st.src[100:151]) != SRC_CUT).all()
     assert wait_idle(win)
     assert win.doc.index == 1
 

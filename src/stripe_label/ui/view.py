@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from ..core.doc import ImageDoc
-from ..core.edit import SRC_INVALID, delete_point, drag_point, restore_invalid
+from ..core.edit import SRC_CUT, delete_point, drag_point, restore_invalid
 from ..i18n import tr
 from . import theme
 from .geometry import (
@@ -282,9 +282,13 @@ class StripeView(QWidget):
                 if dy and self.doc.selection is not None:
                     self.doc.shift_sel(dy)
                     self.doc_changed.emit()
-            elif kind == "select" and not self._drag["moved"]:
-                self.doc.selection = self._drag["before"]   # 单击不改变选区
-                self.selection_changed.emit()
+        elif kind == "select" and not self._drag["moved"]:
+            self.doc.selection = self._drag["before"]   # 单击不改变选区
+            self.selection_changed.emit()
+        elif kind in ("point", "point_new"):
+            # 控制点拖完了：两侧连线里插值来的列跟着这个点走
+            self.doc.relink_point(self._drag["x"])
+            self.doc_changed.emit()
         self._drag = {}
         self.update()
 
@@ -398,7 +402,7 @@ class StripeView(QWidget):
             x1, _ = self.cont_to_widget(float(b) + 1.0, 0.0)
             return QRectF(x0, y0, x1 - x0, h)
 
-        for a, b in runs(doc.st.src == SRC_INVALID, vx0, vx1):
+        for a, b in runs(~np.isfinite(doc.st.y), vx0, vx1):
             p.fillRect(span_rect(a, b, 0.0, 4.0), QColor(theme.BAD))
         for a, b in runs(doc.alerts_mask(), vx0, vx1):
             p.fillRect(span_rect(a, b, 6.0, 3.0), QColor(theme.ALERT))
@@ -489,5 +493,5 @@ def _mark_invalid(st, m: np.ndarray) -> None:
     st.y_prev[m] = st.y[m]
     st.y[m] = np.nan
     st.y_auto[m] = np.nan
-    st.src[m] = SRC_INVALID
+    st.src[m] = SRC_CUT
     st.pinned[m] = False

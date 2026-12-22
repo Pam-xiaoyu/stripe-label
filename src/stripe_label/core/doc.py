@@ -24,9 +24,12 @@ from .edit import (
     LabelState,
     alerts,
     apply_auto_values,
+    connect_point,
     copy_previous,
+    cut_links,
     interpolate_span,
     line_fill,
+    relink_point,
     restore_invalid,
     set_invalid,
     set_point,
@@ -104,9 +107,19 @@ class ImageDoc:
     # ---- 人工操作 ----
 
     def set_point(self, x: int, value: float, pin: bool = True) -> None:
-        """设一个控制点（默认锁定）。"""
-        set_point(self.st, int(np.clip(x, 0, self.W - 1)), float(value), pin=pin)
+        """设一个控制点（默认锁定），并把它和两侧相邻的控制点连起来。"""
+        x = int(np.clip(x, 0, self.W - 1))
+        set_point(self.st, x, float(value), pin=pin)
+        if pin:
+            connect_point(self.st, x)
         self.dirty = True
+
+    def relink_point(self, x: int) -> int:
+        """控制点挪动之后，两侧连线里插值来的列跟着重算。"""
+        n = relink_point(self.st, int(x))
+        if n:
+            self.dirty = True
+        return n
 
     def snap_value(self, x: int, row: float) -> float:
         """人指位置、算法定小数：点击处 ±6 行内按当前定义取中心。"""
@@ -142,13 +155,25 @@ class ImageDoc:
         if m is None:
             self.status = "no_selection"
             return 0
-        if (self.st.src[m] != SRC_INVALID).any():
+        if np.isfinite(self.st.y[m]).any():
             n = set_invalid(self.st, m)
             self.status = "invalidated"
         else:
             n = restore_invalid(self.st, m)
             self.status = "restored"
         self.dirty = True
+        return n
+
+    def cut_sel(self) -> int:
+        """断开（B）：选区碰到的每一段连线整段删掉，两端控制点保留。返回断开的连线数。"""
+        m = self.sel_mask()
+        if m is None:
+            self.status = "no_selection"
+            return 0
+        n = cut_links(self.st, m)
+        if n:
+            self.dirty = True
+            self.refresh_quality()
         return n
 
     def interpolate_sel(self) -> bool:

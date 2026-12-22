@@ -48,6 +48,8 @@ TEXTS = {
     "hint_line_fill": "filled straight line",
     "hint_interpolated": "interpolated through control points",
     "hint_need_points": "fewer than 2 control points",
+    "hint_cut": "cut {n} link(s); both end points kept (Ctrl+Z to undo)",
+    "hint_no_link": "no link between two control points in the selection: Ctrl+click a point at each end of the break, then select the stretch in between",
     "hint_auto": "auto init ({mode})",
     "hint_auto_oldgt": "no stripe detected: this is the OLD reference label — correct every span before accepting",
     "hint_loaded": "loaded saved labels",
@@ -142,11 +144,12 @@ TEXTS = {
         "columns buried by arc light or spatter are marked invalid.</p>"
         "<p><b>① Look (10s)</b>: sweep the main view left to right — is the green line centered "
         "in the bright stripe? (wheel zooms, arrow keys pan)</p>"
-        "<p><b>② Fix — six core operations</b>:</p>"
+        "<p><b>② Fix — common operations</b>:</p>"
         "<table>"
         "<tr><td>a small span is off</td><td>L-drag to select → <b>F</b> (refit nearby)</td></tr>"
         "<tr><td>a few columns wrong</td><td><b>Ctrl+click</b> at the correct position</td></tr>"
-        "<tr><td>an arc is mis-shaped</td><td>Ctrl+click 3–5 points along it → select → <b>I</b> (smooth curve)</td></tr>"
+        "<tr><td>an arc is mis-shaped</td><td>Ctrl+click 3–5 points along it (a new point connects to its neighbours) → select → <b>I</b> (smooth curve)</td></tr>"
+        "<tr><td>the stripe is broken</td><td>Ctrl+click a point at each end of the break → select the stretch in between → <b>B</b> (cut just that link; both points stay)</td></tr>"
         "<tr><td>a span lost tracking</td><td>Ctrl+click a correct spot → select the bad span → <b>Shift+F</b> retrack from it</td></tr>"
         "<tr><td>a span is unwanted</td><td>select → <b>Del</b> (=invalid; Ctrl+Z to undo)</td></tr>"
         "<tr><td>oops</td><td><b>Ctrl+Z / Ctrl+Y</b></td></tr>"
@@ -155,6 +158,9 @@ TEXTS = {
         "<p><b>④ Next image</b>: space advances; if adjacent frames look the same press <b>C</b> to copy the previous line.</p>"
         "<h3>More</h3>"
         "<ul>"
+        "<li><b>Links</b>: control points are automatically joined into a line, and every column the line "
+        "crosses counts as labelled — no need to label column by column. If an image only has isolated points "
+        "not joined yet: select → <b>I</b> joins them all at once, then <b>B</b> where the stripe is broken</li>"
         "<li>Pan: arrow keys / middle-drag (when nothing is selected); Zoom: wheel (anchored at the cursor), "
         "0 = fit image, 1/2/3 = 4/8/16×; switching images returns to fit</li>"
         "<li>Bottom-left thumbnail: the white box is what the main view shows; click or drag inside it to move the view</li>"
@@ -168,6 +174,7 @@ TEXTS = {
         "<h3>Convention</h3>"
         "<p>Automatic operations (refit, retrack, copy previous, extend) never overwrite "
         "manually set values or pinned points; edited columns are marked manual, "
-        "automatic ones auto — all per-column in the metadata.</p>"
+        "automatic ones auto, interpolated links interp, columns removed by hand (Del, R-drag, B) cut — "
+        "a cut is never refilled by linking or refitting. All per-column in the metadata.</p>"
     ),
 }

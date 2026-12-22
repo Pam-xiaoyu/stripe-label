@@ -70,6 +70,18 @@ class DocActions:
         if ok:
             self._after_edit()
 
+    def do_cut(self) -> None:
+        """B：选区碰到的每一段连线整段断开（条纹中间断开的地方），两端控制点保留。"""
+        if self._guard():
+            return
+        self.doc.status = ""                              # 上一个操作的"未框选"不算这一次的
+        n = self.doc.cut_sel()
+        if self._no_selection():
+            return
+        self._hint("hint_cut" if n else "hint_no_link", n=n)
+        if n:
+            self._after_edit()
+
     def do_delete(self) -> None:
         """Delete：选中区域整体删除（标为无效）。"""
         if self._guard():

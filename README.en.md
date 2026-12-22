@@ -78,6 +78,8 @@ left alone) — useful once at the start, before fixing image by image. The in-p
 | A short span is off | Select it → `F` (refit near the current position) |
 | A few columns are wrong | `Ctrl+click` at the correct position |
 | A curve has the wrong shape | `Ctrl+click` 3–5 points along it → select → `I` (smooth curve through the points) |
+| An image only has isolated points | Select → `I`: joins the control points into a line (a new point already connects to its neighbours by itself) |
+| The stripe is broken in the middle | `Ctrl+click` a point at each end of the break → select the stretch in between → `B` (cuts just that link; both points stay) |
 | Tracking lost over a span | `Ctrl+click` one correct spot → select the span → `Shift+F` (re-track from there) |
 | Drop a whole span | Select it → `Delete` (marks it invalid) |
 | Move the selected span | `Shift+↑/↓` 1 px; `Ctrl+Shift+↑/↓` 0.1 px; middle-drag inside the selection |
@@ -88,7 +90,8 @@ left alone) — useful once at the start, before fixing image by image. The in-p
 | Move between images | `D` / `A` next / previous; `U` next unreviewed; click the file list |
 | More | `N` next alert; `T` smooth the selection; `L` straight line between its ends; `G` cycle brightness; `O` show the reference labels; `K` reference lines of the other two definitions |
 
-Automatic operations (refit, re-track, copy previous, extend) never overwrite values you set by hand or control points.
+Control points are automatically joined into a line (or several lines), and every column the line crosses counts as labelled — no need to label column by column.
+Automatic operations (refit, re-track, copy previous, extend) never overwrite values you set by hand or control points, and columns you removed (`Delete`, right-drag, `B`) are never joined up again.
 
 ## Output format
 
@@ -99,7 +102,7 @@ An image `images/a/b/c.jpg` maps to two files:
   `# key: value` comments.
 - `labels/_meta/a/b/c.json`: metadata. `reviewed`, `annotator`, `tool_version`, `span` (the labeled range `[x1, x2]`),
   `pinned` (columns with control points), `src` (where each column came from, run-length encoded as
-  `[start, end, code]`: 0 invalid / 1 automatic / 2 manual / 3 interpolated).
+  `[start, end, code]`: 0 invalid / 1 automatic / 2 manual / 3 interpolated / 4 removed by hand (cut, `Delete`, right-drag)).
 
 Reading a label:
 
