@@ -430,6 +430,10 @@ def open_document(
             st.src = lio.decode_rle(meta.get("src", []), W)
             st.pinned = np.zeros(W, dtype=bool)
             st.pinned[np.asarray(meta.get("pinned", []), dtype=int)] = True
+            # 已有标注记着是谁标的：原样保留，别人打开再保存不改写
+            # （多人分工合并进同一个项目后，同一个人会打开、修别人的图）
+            if meta.get("annotator"):
+                annotator = str(meta["annotator"])
         span = _label_span(meta, project, img_path, xa, xb, W, H)
         mode = "loaded"
 

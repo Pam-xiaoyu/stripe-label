@@ -68,6 +68,26 @@ def test_core_ops_and_save_paths(tmp_path: Path) -> None:
     assert meta["span"] == list(FULL)                         # 记的是范围（意图）
 
 
+def test_open_document_keeps_stored_annotator(tmp_path: Path) -> None:
+    """已有标注的标注人来自元数据：别人打开、修改、再保存都不改写。"""
+    proj = make_project(tmp_path)
+    imgs = scan_images(proj)
+    doc = open_document(proj, imgs[0], 0, imgs, annotator="alice")
+    doc.save(reviewed=True)
+
+    again = open_document(proj, imgs[0], 0, imgs, annotator="bob")   # bob 的项目设置
+    assert again.annotator == "alice"
+    again.set_point(400, float(again.st.y[400]))
+    again.save()
+    meta = json.loads(again.meta_file.read_text(encoding="utf-8"))
+    assert meta["annotator"] == "alice"
+    assert "# annotator: alice" in again.label_file.read_text(encoding="utf-8")
+
+    del meta["annotator"]                                  # 没记标注人的旧元数据：退回项目设置
+    again.meta_file.write_text(json.dumps(meta), encoding="utf-8")
+    assert open_document(proj, imgs[0], 0, imgs, annotator="bob").annotator == "bob"
+
+
 def test_full_width_file_with_undetected_ends_is_not_dirty_on_open(tmp_path: Path) -> None:
     """全宽标注在图像两端可以没有条纹：首末有效列比范围窄，但打开时不能被当成
     "窄标注"去扩展、变脏——否则每次切到这张图都会重写文件。"""
